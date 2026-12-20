@@ -158,8 +158,8 @@ function generateTypeDescriptions(dsl: DomainDSL): string {
       lines.push('');
       lines.push('**Pointers (→):**');
       for (const ptr of typeDef.pointers) {
-        const optStr = ptr.optional ? ' (optional)' : ' (required)';
-        lines.push(`- \`${ptr.name}\` → ${ptr.targetTypes.join(' | ')}${optStr}`);
+        // No "(required)": WebGME never checks a pointer's min, so any pointer may be unset; a rule says `!= null`.
+        lines.push(`- \`${ptr.name}\` → ${ptr.targetTypes.join(' | ')}`);
       }
     }
     

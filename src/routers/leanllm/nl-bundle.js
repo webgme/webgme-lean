@@ -163,8 +163,7 @@ function generateTypeDescriptions(dsl) {
       lines.push("");
       lines.push("**Pointers (\u2192):**");
       for (const ptr of typeDef.pointers) {
-        const optStr = ptr.optional ? " (optional)" : " (required)";
-        lines.push(`- \`${ptr.name}\` \u2192 ${ptr.targetTypes.join(" | ")}${optStr}`);
+        lines.push(`- \`${ptr.name}\` \u2192 ${ptr.targetTypes.join(" | ")}`);
       }
     }
     if (typeDef.sets.length > 0) {
