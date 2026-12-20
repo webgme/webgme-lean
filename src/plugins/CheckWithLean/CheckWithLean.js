@@ -632,13 +632,15 @@ define([
                     nodeName: rootRecord.name, scope: modelType, summary: summary || '', error: error || '',
                     constraints: evidence && !Object.keys(invalid).length ? verdicts.ofEvidence(evidence) :
                         verdicts.ofInvalid(leanCheck.constraintSections(text), invalid),
-                    metamodel: {checked: 0, broken: []}, generator: []
+                    // broken: what the editor shows; at: the same, each with the element it is about.
+                    metamodel: {checked: 0, broken: [], at: []}, generator: []
                 };
                 (evidence && evidence.theorems || []).forEach(function (theorem) {
                     if (theorem.kind === 'meta') {
                         results.metamodel.checked += 1;
                         if (theorem.status === 'failed') {
                             results.metamodel.broken.push(theorem.statement);
+                            results.metamodel.at.push({node: theorem.node, statement: theorem.statement});
                         }
                     } else if (theorem.kind === 'generator' && theorem.status === 'failed') {
                         results.generator.push(theorem.name);

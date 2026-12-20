@@ -20,7 +20,7 @@ A node's `_id` is its WebGME path, written as a number: the characters of the pa
 
 Every pointer field is `Option` of the pointer's meta target. `Coe` lets a descendant be stored in the target type, and the target's fields come along. A pointer that would make a structure contain itself, including a pointer from a concept back to itself, holds an `_NodeId` instead of a value. A pointer with several target types is an inductive with one constructor per target.
 
-A field holds `some target` only when the target is inside the checked model: a value can only be embedded if it is defined in the file. It is `none` when the pointer is unset and also when its target lies outside the model (in BlueROV, a GSN `ModelRef` points into the system models). A pointer that holds an `_NodeId` keeps the id wherever the target is.
+A field holds `some target` only when the target is inside the checked model: a value can only be embedded if it is defined in the file. It is `none` when the pointer is unset, when its target lies outside the model (in BlueROV, a GSN `ModelRef` points into the system models), and when the target's type is not one the META allows (WebGME's core lets a script set such a pointer). A pointer that holds an `_NodeId` keeps the id wherever the target is.
 
 `_pointers : List (String × _NodeId)` on `FCO` records every pointer the node has set, by name and target id, wherever the target is. Two things read it:
 
@@ -31,6 +31,16 @@ A field holds `some target` only when the target is inside the checked model: a 
   def _ModelRef_Ref_required (m : ModelRef) : Bool :=
     m._pointers.any fun p => p.1 == "Ref"
   ```
+
+- **Target types.** A pointer whose target has a type the META does not allow is a META rule too, reported as `c has its src pointing to an element of a type the META does not allow.` The rule looks the target up by id; a target outside the model is not known and passes:
+
+  ```lean
+  -- src of Connector points to a type the META allows.
+  def _Connector_src_target (m : Connector) (resolve : _NodeId → Option _Type) : Bool :=
+    (m._pointers.filter fun p => p.1 == "src").all fun p => match resolve p.2 with | some t => isA t .cConnectorEnd | none => true
+  ```
+
+  A set member of a type the set may not hold is not handled yet: the model does not compile, and every rule has no verdict.
 
 - **`x->p != null`** in a constraint asks whether the pointer is set at all, so it is also read from `_pointers`. Through a second pointer (`x->p->q != null`), only targets inside the model are known, so the `Option` itself is tested.
 

@@ -353,7 +353,8 @@ var WebGMELeanFix = (() => {
         name: memberIdent(type.name, pointer.name),
         raw: pointer.name,
         type: `Option ${targetTypeOf(type.name, pointer.targetTypes)}`,
-        required: !pointer.optional
+        required: !pointer.optional,
+        targets: pointer.targetTypes
       })),
       sets: type.sets.map((set) => ({
         name: memberIdent(type.name, set.name),
@@ -667,6 +668,19 @@ var WebGMELeanFix = (() => {
           false,
           `${pointer.name} of ${owner} is set (the META requires it).`,
           `m._pointers.any fun p => p.1 == ${JSON.stringify(pointer.raw)}`
+        );
+      }
+      for (const pointer of effectivePointers(concept)) {
+        if (!pointer.targets || pointer.targets.length === 0) {
+          continue;
+        }
+        const kinds = pointer.targets.map((target) => `isA t .${ctorIdent(target)}`).join(" || ");
+        emitRule(
+          derivedIdent("_", concept.name, "_", pointer.raw, "_target"),
+          owner,
+          true,
+          `${pointer.name} of ${owner} points to a type the META allows.`,
+          `(m._pointers.filter fun p => p.1 == ${JSON.stringify(pointer.raw)}).all fun p => match resolve p.2 with | some t => ${kinds} | none => true`
         );
       }
       for (const set of effectiveSets(concept)) {

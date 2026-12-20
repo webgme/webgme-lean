@@ -60,6 +60,29 @@
         return names;
     }
 
+    // Whether a node of this type may be the target of a pointer with these target types (by base or mixin).
+    function allowedTarget(types, metaType, targetTypes) {
+        var queue = [metaType];
+        var seen = {};
+        var current;
+        if (!targetTypes || targetTypes.length === 0) {
+            return true;
+        }
+        while (queue.length) {
+            current = queue.shift();
+            if (!current || seen[current] || !types[current]) {
+                continue;
+            }
+            seen[current] = true;
+            if (targetTypes.indexOf(current) !== -1) {
+                return true;
+            }
+            queue.push(types[current].baseType);
+            (types[current].mixins || []).forEach(function (mixin) { queue.push(mixin); });
+        }
+        return false;
+    }
+
     function isSubtype(types, child, parent) {
         return typeChain(types, child).indexOf(parent) !== -1;
     }
@@ -1192,14 +1215,14 @@
 
     // A pointer field: the target when it is in the checked model, else none. An unset pointer and
     // one whose target lies outside the model both read as none; `_pointers` tells them apart.
-    function pointerFieldTerm(pointer, target, nodesById) {
+    function pointerFieldTerm(pointer, target, nodesById, types) {
         if (target && pointer.holdsIds) {
             return '(some ' + idTerm(target) + ')';
         }
-        if (!target || !nodesById[target]) {
+        if (!target || !nodesById[target] || !allowedTarget(types, nodesById[target].metaType, pointer.targetTypes)) {
             return 'none';
         }
-        return '(some ' + pointerTerm(pointer, target, nodesById) + ')';
+        return '(some ' + pointerTerm(pointer, target, nodesById, types) + ')';
     }
 
     // A WebGME path as a number: its characters are the bytes, so different paths give different numbers.
@@ -1218,8 +1241,9 @@
         return '⟨' + idNumber(id) + '⟩';
     }
 
-    // The target as a value of the pointer's or set's declared type.
-    function pointerTerm(pointer, target, nodesById) {
+    // The target as a value of the pointer's or set's declared type. A target whose type is a subtype of one of
+    // several declared types goes in as that declared type.
+    function pointerTerm(pointer, target, nodesById, types) {
         var node = nodesById[target];
         if (pointer.holdsIds) {
             return idTerm(target);
@@ -1230,7 +1254,13 @@
         var term = defName(node.id);
         var declared = pointer.targetTypes && pointer.targetTypes[0];
         if (pointer.targetTypes && pointer.targetTypes.length > 1) {
-            term = '(.' + ctorIdent(node.metaType) + ' ' + term + ')';
+            var host = typeChain(types, node.metaType).filter(function (name) {
+                return pointer.targetTypes.indexOf(name) !== -1;
+            })[0] || node.metaType;
+            if (host !== node.metaType) {
+                term = '(' + term + ' : ' + leanIdent(host) + ')';
+            }
+            term = '(.' + ctorIdent(host) + ' ' + term + ')';
         } else if (declared && node.metaType !== declared) {
             term = '(' + term + ' : ' + leanIdent(declared) + ')';
         }
@@ -1310,7 +1340,7 @@
                 name: pointer.name,
                 targetTypes: pointer.targetTypes || [],
                 holdsIds: holdsIds(types, owner, pointer.targetTypes)
-            }, node.pointers && node.pointers[pointer.name], nodesById));
+            }, node.pointers && node.pointers[pointer.name], nodesById, types));
         });
         inherited(types, node.metaType, 'sets').forEach(function (set) {
             var members = (node.sets && node.sets[set.name]) || [];
@@ -1320,7 +1350,7 @@
                     name: set.name,
                     targetTypes: set.memberTypes || [],
                     holdsIds: holdsIds(types, owner, set.memberTypes)
-                }, memberId, nodesById);
+                }, memberId, nodesById, types);
             });
             lines.push('  ' + leanIdent(set.name) + ' := ' + listTerm(terms));
         });
@@ -2438,6 +2468,10 @@
         if (/_required$/.test(rule)) {
             split = splitOwner(rule.replace(/^_/, '').replace(/_required$/, ''), concepts);
             return nodeLabel + ' has no ' + (split.tail || 'pointer') + ', which the META requires.';
+        }
+        if (/_target$/.test(rule)) {
+            split = splitOwner(rule.replace(/^_/, '').replace(/_target$/, ''), concepts);
+            return nodeLabel + ' has its ' + (split.tail || 'pointer') + ' pointing to an element of a type the META does not allow.';
         }
         if (/_child_cardinality$/.test(rule)) {
             tail = rule.replace(/^_/, '').replace(/_child_cardinality$/, '');
