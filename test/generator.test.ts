@@ -292,9 +292,8 @@ describe('DSL Generator', () => {
       expect(leanCode).not.toContain('_atMost_');
       expect(leanCode).toContain('target : Option _NodeId');
       expect(leanCode).toContain('_pointers : List (String × _NodeId)');
-      // A required pointer is a META rule over the raw pointer table, not a field type.
-      expect(leanCode).toContain('def _Element_target_required (m : Element) : Bool :=');
-      expect(leanCode).toContain('m._pointers.any fun p => p.1 == "target"');
+      // WebGME has no required pointer (a pointer's min/max are never checked): no META rule for it.
+      expect(leanCode).not.toContain('_required');
       expect(leanCode).not.toContain('structure Root');
       expect(leanCode).not.toContain('-- user defined');
       expect(leanCode).not.toContain('end Bounds');

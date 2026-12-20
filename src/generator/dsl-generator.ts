@@ -173,7 +173,6 @@ interface LeanField {
   max?: number | null;
   members?: MetaSetMember[];
   /** A pointer the META requires (min 1). Checked as a META rule, not by the field's type. */
-  required?: boolean;
   /** The types a pointer may point to. A target of another type is a META rule over `_pointers`. */
   targets?: string[];
 }
@@ -241,13 +240,13 @@ export function generateLeanTypes(dsl: DomainDSL): string {
         raw: attribute.name,
         type: attribute.leanType
       })),
-    // Every pointer is an Option: WebGME does not enforce a required pointer, and a target outside
-    // the checked model has no value to embed. "Required" is a META rule over `_pointers`.
+    // Every pointer is an Option: a target outside the checked model has no value to embed. WebGME has no
+    // required pointer: a pointer's min/max come from the code it shares with sets and are never checked, so
+    // no META rule is made from them. A user who needs a pointer set writes that as a constraint.
     pointers: type.pointers.map(pointer => ({
       name: memberIdent(type.name, pointer.name),
       raw: pointer.name,
       type: `Option ${targetTypeOf(type.name, pointer.targetTypes)}`,
-      required: !pointer.optional,
       targets: pointer.targetTypes
     })),
     sets: type.sets.map(set => ({
@@ -570,18 +569,6 @@ export function generateLeanTypes(dsl: DomainDSL): string {
         false,
         `${owner} contains ${span(totals.min, totals.max)} children.`,
         totalBody
-      );
-    }
-    for (const pointer of effectivePointers(concept)) {
-      if (!pointer.required) {
-        continue;
-      }
-      emitRule(
-        derivedIdent('_', concept.name, '_', pointer.raw, '_required'),
-        owner,
-        false,
-        `${pointer.name} of ${owner} is set (the META requires it).`,
-        `m._pointers.any fun p => p.1 == ${JSON.stringify(pointer.raw)}`
       );
     }
     // The target of a pointer has a type the META allows. A target outside the checked model is not known, and passes.

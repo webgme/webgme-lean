@@ -2465,10 +2465,6 @@
         if (/_child_type$/.test(rule)) {
             return nodeLabel + ' has a child whose type is not allowed.';
         }
-        if (/_required$/.test(rule)) {
-            split = splitOwner(rule.replace(/^_/, '').replace(/_required$/, ''), concepts);
-            return nodeLabel + ' has no ' + (split.tail || 'pointer') + ', which the META requires.';
-        }
         if (/_target$/.test(rule)) {
             split = splitOwner(rule.replace(/^_/, '').replace(/_target$/, ''), concepts);
             return nodeLabel + ' has its ' + (split.tail || 'pointer') + ' pointing to an element of a type the META does not allow.';

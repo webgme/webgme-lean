@@ -22,17 +22,14 @@ Every pointer field is `Option` of the pointer's meta target. `Coe` lets a desce
 
 A field holds `some target` only when the target is inside the checked model: a value can only be embedded if it is defined in the file. It is `none` when the pointer is unset, when its target lies outside the model (in BlueROV, a GSN `ModelRef` points into the system models), and when the target's type is not one the META allows (WebGME's core lets a script set such a pointer). A pointer that holds an `_NodeId` keeps the id wherever the target is.
 
-`_pointers : List (String × _NodeId)` on `FCO` records every pointer the node has set, by name and target id, wherever the target is. Two things read it:
+`_pointers : List (String × _NodeId)` on `FCO` records every pointer the node has set, by name and target id, wherever the target is.
 
-- **Required pointers.** WebGME does not enforce a pointer's minimum, and models leave "required" pointers unset (289 of 389 `ModelRef` nodes in BlueROV's assurance case). A required pointer is therefore not a field type but a META rule, proved per node like the others and reported as `r3 has no Ref, which the META requires.`:
+- **No required pointers.** WebGME has no pointer that must be set. A pointer's min and max come from the code it shares
+  with sets and are never checked, and models leave such pointers unset (289 of 389 `ModelRef` nodes in BlueROV's
+  assurance case). So no META rule is made from them. A user who needs a pointer set writes it as a constraint,
+  `forall r in ModelRef: r->Ref != null`.
 
-  ```lean
-  -- Ref of ModelRef is set (the META requires it).
-  def _ModelRef_Ref_required (m : ModelRef) : Bool :=
-    m._pointers.any fun p => p.1 == "Ref"
-  ```
-
-- **Target types.** A pointer whose target has a type the META does not allow is a META rule too, reported as `c has its src pointing to an element of a type the META does not allow.` The rule looks the target up by id; a target outside the model is not known and passes:
+- **Target types.** A pointer whose target has a type the META does not allow is a META rule, reported as `c has its src pointing to an element of a type the META does not allow.` The rule looks the target up by id; a target outside the model is not known and passes:
 
   ```lean
   -- src of Connector points to a type the META allows.

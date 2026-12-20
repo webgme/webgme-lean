@@ -1,8 +1,8 @@
 /*eslint-env node, mocha*/
 /**
  * Pointers end to end (docs/lean-encoding.md#pointers): every pointer field is an Option, the raw
- * `_pointers` table records every pointer that is set, and a pointer the META requires is a META
- * rule. The path is the one CheckWithLean takes: language → Lean types → instances → Lean.
+ * `_pointers` table records every pointer that is set, and no META rule asks for a pointer to be set
+ * (WebGME has no required pointer; a user writes `!= null` when one is needed). The path is the one CheckWithLean takes: language → Lean types → instances → Lean.
  */
 
 var assert = require('assert'),
@@ -148,8 +148,7 @@ describe('pointers (docs/lean-encoding.md#pointers)', function () {
         assert.strictEqual(built.ok, true, built.error);
         assert.ok(built.domainModule.indexOf('ref : Option Target') !== -1);
         assert.ok(built.domainModule.indexOf('next : Option _NodeId') !== -1);
-        assert.ok(built.domainModule.indexOf('def _Ref_ref_required (m : Ref) : Bool :=') !== -1);
-        assert.strictEqual(built.domainModule.indexOf('_Ref_alt_required'), -1);
+        assert.strictEqual(built.domainModule.indexOf('_required'), -1);
         assert.ok(built.source.indexOf('_pointers := [("ref", ⟨0x2f656c736577686572652f74⟩)]') !== -1);
         assert.ok(/def n_a_r2 : Ref := \{[^}]*ref := none/.test(built.source));
         assert.ok(/def n_a_r1 : Ref := \{[^}]*ref := \(some n_a_t\)/.test(built.source));
@@ -158,7 +157,7 @@ describe('pointers (docs/lean-encoding.md#pointers)', function () {
         assert.ok(built.source.indexOf('.map fun _t => _t.label') !== -1);
     });
 
-    it('accepts the model in Lean when every required pointer is set, inside the model or not', function () {
+    it('accepts the model in Lean when every pointer the constraint asks for is set, inside the model or not', function () {
         var built = program(false);
         needsLean.call(this);
         return runLean(built.source).then(function (result) {
@@ -166,13 +165,12 @@ describe('pointers (docs/lean-encoding.md#pointers)', function () {
         });
     });
 
-    it('rejects an unset required pointer as a META rule and a failed != null', function () {
+    it('rejects an unset pointer through the user\'s != null, not through a META rule', function () {
         var built = program(true);
         needsLean.call(this);
         return runLean(built.source).then(function (result) {
             assert.notStrictEqual(result.code, 0);
-            assert.match(result.output, /_Ref_ref_required n_a_r3/);
-            assert.doesNotMatch(result.output, /_Ref_ref_required n_a_r2/);
+            assert.doesNotMatch(result.output, /_required/);
             assert.match(result.output, /EveryRefIsSet checkedModel\n+is false/);
         });
     });
@@ -185,19 +183,6 @@ describe('pointers (docs/lean-encoding.md#pointers)', function () {
             assert.notStrictEqual(result.code, 0);
             assert.match(result.output, /AllReachT checkedModel\n+is false/);
         });
-    });
-
-    it('names the node and pointer when the required rule fails', function () {
-        var diagnosis = leanCheck.diagnoseRun({
-            source: 'theorem _Ref_ref_required_n_a_r3_holds : _Ref_ref_required n_a_r3 = true := rfl',
-            log: 'model.lean:1:0: error: type mismatch',
-            text: constraints,
-            nodes: instances(true),
-            rootId: '/a',
-            ok: false
-        });
-        assert.strictEqual(diagnosis.failures[0].kind, 'meta');
-        assert.strictEqual(diagnosis.failures[0].detail, 'r3 has no ref, which the META requires.');
     });
 
     it('says why nothing can be read through a pointer that holds no value of one concept', function () {
