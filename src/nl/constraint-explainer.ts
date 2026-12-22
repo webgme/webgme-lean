@@ -373,17 +373,19 @@ export class ConstraintExplainer {
       case 'isEmpty':
         return { text: `${args[0]} is empty` };
       case 'all':
-        return { text: `all elements in ${args[0]} satisfy the condition` };
+        return { text: `for every ${args[0]}: ${args[1] || 'the condition holds'}` };
       case 'any':
-        return { text: `some element in ${args[0]} satisfies the condition` };
+        return { text: `for some ${args[0]}: ${args[1] || 'the condition holds'}` };
       case 'unique':
         return { text: `all ${args[1] || 'values'} in ${args[0]} are unique` };
-      case 'reachableVia':
-        return { text: `${args[0]} can reach ${args[1]} via ${args[2] || 'connections'}` };
+      case 'reachableStd':
+        return { text: `a chain of one or more ${args[2] || 'connections'} leads from ${args[0]} to ${args[1]}` +
+          (args[3] === 'undirected' ? ', each read in either direction' : ', each followed from src to dst') };
+      case 'connectedStd':
+        return { text: args[3] === 'undirected' ? `a ${args[2] || 'connection'} runs between ${args[0]} and ${args[1]}, in either direction` :
+          `a ${args[2] || 'connection'} runs from ${args[0]} to ${args[1]}` };
       case 'reachableBy':
-        return { text: `${args[0]} can reach ${args[1]} following ${args[2] || 'pointer'} links` };
-      case 'connected':
-        return { text: `${args[0]} is directly connected to ${args[1]}` };
+        return { text: `following ${args[2] || 'a pointer'} one or more times leads from ${args[0]} to ${args[1]}` };
       case 'pointingTo':
         return { text: `all ${args[1] || 'elements'} whose ${args[2] || 'pointer'} points to ${args[0]}` };
       case 'children':

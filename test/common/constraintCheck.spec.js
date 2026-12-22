@@ -74,12 +74,32 @@ describe('constraintCheck', function () {
         assert.ok(report.messages[0].message);
     });
 
-    it('names the forms that the Lean check does not accept yet', function () {
+    it('accepts define, all, any, pointingTo and siblings, and names the forms that were replaced', function () {
         var checked = check.checkText('constraintset C for State\ndefine f(x) = true\nconstraint A [error]\n' +
-            'forall s in State: isEmpty(pointingTo(s, Transition, "src")) and count(s.siblings) == 0');
-        assert.strictEqual(checked.ok, false);
-        assert.deepStrictEqual(checked.messages.map(function (item) { return item.message; }).sort(), [
-            'The Lean check does not accept define yet.', 'The Lean check does not accept pointingTo yet.',
-            'The Lean check does not accept siblings yet.']);
+            'forall s in State: f(s) and isEmpty(pointingTo(s, Transition, "src")) and count(s.siblings) == 0 and ' +
+            'all(x in s.siblings, true) and any(x in s.children, true)');
+        assert.strictEqual(checked.ok, true, JSON.stringify(checked.messages));
+        checked = check.checkText('constraint A [error]\nforall s in State: reachableVia(s, s, T, "a", "b") and connected(s, s, "p")');
+        assert.deepStrictEqual(checked.messages.map(function (item) { return item.message.split(':')[0]; }), [
+            'reachableVia is now reachableStd(a, b, Connection, directed) or reachableStd(a, b, Connection, undirected)',
+            'connected is now connectedStd(a, b, Connection, directed) or connectedStd(a, b, Connection, undirected)']);
+    });
+
+    it('puts the body of a definition in place of each call', function () {
+        var parsed = check.parseText('define fed(s) = exists f in Flow: f->dst == s\nconstraint A [error]\n' +
+            'forall f in State: fed(f)');
+        var body = check.expandDefines(parsed)[0].body.body;
+        assert.strictEqual(body.k, 'quant');
+        // The body's own f is renamed, so that it does not capture the argument f.
+        assert.notStrictEqual(body.variable, 'f');
+        assert.deepStrictEqual(body.body.right, {k: 'name', name: 'f'});
+    });
+
+    it('reads all(x in C, ...) and any(x in C, ...) as quantifiers over a collection', function () {
+        var body = check.parseText('constraint A [error]\nany(c in s.children, c.name == "x")').constraints[0].body;
+        assert.strictEqual(body.k, 'quant');
+        assert.strictEqual(body.q, 'exists');
+        assert.strictEqual(body.within, 'collection');
+        assert.deepStrictEqual(body.collection, {k: 'attr', expr: {k: 'name', name: 's'}, name: 'children'});
     });
 });

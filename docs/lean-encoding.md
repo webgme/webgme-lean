@@ -177,6 +177,36 @@ per reference, between node numbers. `_number_faithful_*` proves that every node
 own number. An arrow whose end is missing or outside the scope leads to a number no node has, so the
 claim it starts from is not supported. An arrow without a start is left out, as it supports nothing.
 
+### Reaching and the other forms
+
+`reachableStd(a, b, Flow, directed)` and `reachableBy(a, b, "next")` are stated with the library module `WebGMELean.Reach`, written and
+proved once, for every model:
+
+```lean
+inductive Path : Nat → Nat → Prop where
+  | direct : (x, y) ∈ g.arrows → Path x y
+  | onward : (x, y) ∈ g.arrows → Path y z → Path x z
+
+theorem reaches_iff : g.reaches x y = true ↔ g.Path x y
+```
+
+`reaches` is the procedure `decide` runs: it grows the set of items found from `x`, round by round, until a round adds nothing. The
+theorem says it is right in both directions, so the rule's statement is about `Path`, and a broken rule is a fact about the model's
+chains. The generated part makes the graph: one arrow per `Flow` from `src` to `dst` (and back, with `undirected`, by `Graph.both`), or
+one per node whose pointer `next` is set. An arrow with an end outside the scope is left out.
+
+The other forms become what Lean already has:
+
+| Dialect | Lean |
+| --- | --- |
+| `connectedStd(a, b, Flow, directed)` | `∃ c ∈ descendants Flow, c.src = a ∧ c.dst = b`; with `undirected`, either way round |
+| `pointingTo(x, Flow, "dst")` | `(descendants Flow).filter fun f => decide (f.dst = x)` |
+| `all(x in C, r)`, `any(x in C, r)` | `∀ x ∈ C, r` and `∃ x ∈ C, r`, with `C` as a list |
+| `x.siblings` | `(descendants FCO).filter fun n => n._parent == x._parent && n._id != x._id` |
+| `x.children` in `all` or `any` | `(descendants FCO).filter fun n => n._parent == some x._id` |
+| `define f(p) = e`, then `f(a)` | `e` with `a` in place of `p`, before anything else; Lean never sees `f` |
+| a function `f` of a theory `T` | `T.f`, with the checked element where the theory says `model` |
+
 ### Coverage
 
 | Dialect | Lean |

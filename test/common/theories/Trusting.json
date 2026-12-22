@@ -1,0 +1,4 @@
+{
+  "about": "A function whose decision Lean takes on trust: the axiom check must refuse it.",
+  "functions": {"fine": {"args": ["State"], "returns": "Prop"}}
+}

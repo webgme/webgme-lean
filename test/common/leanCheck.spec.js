@@ -213,17 +213,19 @@ describe('leanCheck', function () {
         assert.ok(program.source.indexOf('((e1 != e2) = true)') !== -1);
     });
 
-    it('rejects a definition, which the Lean check does not accept yet', function () {
+    it('puts a definition in place of its calls', function () {
         var program = leanCheck.buildProgram({
             domainSource: domain,
             scopeType: 'Box',
             rootId: '/box',
             nodes: box(1),
-            text: 'define answer() = 1\nconstraint A [error]\ntrue',
+            text: 'define answer() = 1\nconstraint A [error]\ncount(Item) >= answer()',
             types: types
         });
-        assert.strictEqual(program.ok, false);
-        assert.match(program.error, /define/);
+        assert.strictEqual(program.ok, true, program.error);
+        assert.ok(program.source.indexOf('.length ≥ 1') !== -1, program.source);
+        // What each proof rests on is printed, so that an axiom brought by a theory is seen.
+        assert.ok(program.source.indexOf('#print axioms A_holds') !== -1);
     });
 
     it('accepts the file in Lean when the constraint holds', function () {

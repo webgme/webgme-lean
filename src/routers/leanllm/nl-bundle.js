@@ -1474,8 +1474,28 @@ var require_constraintCheck = __commonJS({
         }
       }
       this.expect(")");
+      if (name === "all" || name === "any") {
+        return quantOver(name, args);
+      }
       return { k: "call", name, args };
     };
+    function quantOver(name, args) {
+      var binder = args[0];
+      if (args.length !== 2 || !binder || binder.k !== "bin" || binder.op !== "in" || binder.left.k !== "name") {
+        throw fail(0, name + " takes an element of a collection and a condition, as in " + name + '(c in s.children, c.name != "").');
+      }
+      return {
+        k: "quant",
+        q: name === "all" ? "forall" : "exists",
+        variable: binder.left.name,
+        domain: null,
+        within: "collection",
+        collection: binder.right,
+        below: null,
+        condition: null,
+        body: args[1]
+      };
+    }
     Parser2.prototype.parsePostfix = function(expr) {
       while (this.at(".") || this.at("->") || this.at("[")) {
         if (this.at(".")) {
@@ -1501,9 +1521,196 @@ var require_constraintCheck = __commonJS({
     function parseText(text) {
       return new Parser2(tokenize(String(text || ""))).parseDocument();
     }
-    var NOT_IN_LEAN = { reachableVia: true, reachableBy: true, connected: true, pointingTo: true, all: true, any: true, siblings: true };
+    var BUILT_IN = {
+      count: true,
+      sum: true,
+      isEmpty: true,
+      unique: true,
+      descendants: true,
+      supported: true,
+      pointingTo: true,
+      reachableStd: true,
+      reachableBy: true,
+      connectedStd: true,
+      all: true,
+      any: true,
+      children: true,
+      parent: true,
+      siblings: true,
+      always: true,
+      one: true
+    };
+    function copyExpr(expr, rename) {
+      var out;
+      var inner;
+      if (Array.isArray(expr)) {
+        return expr.map(function(item) {
+          return copyExpr(item, rename);
+        });
+      }
+      if (!expr || typeof expr !== "object") {
+        return expr;
+      }
+      if (expr.k === "name" && Object.prototype.hasOwnProperty.call(rename, expr.name)) {
+        return copyExpr(rename[expr.name], {});
+      }
+      out = {};
+      inner = rename;
+      if (expr.k === "quant") {
+        inner = /* @__PURE__ */ Object.create(null);
+        Object.keys(rename).forEach(function(key) {
+          inner[key] = rename[key];
+        });
+        delete inner[expr.variable];
+      }
+      Object.keys(expr).forEach(function(key) {
+        var scope = expr.k === "quant" && key === "collection" ? rename : inner;
+        out[key] = copyExpr(expr[key], scope);
+      });
+      if (expr.k === "quant" && expr.below && Object.prototype.hasOwnProperty.call(rename, expr.below)) {
+        var to = rename[expr.below];
+        if (!to || to.k !== "name") {
+          throw fail(0, "descendants(" + expr.domain + ", " + expr.below + ") needs a variable in place of " + expr.below + ".");
+        }
+        out.below = to.name;
+      }
+      return out;
+    }
+    function namesIn(expr, found) {
+      found = found || {};
+      if (Array.isArray(expr)) {
+        expr.forEach(function(item) {
+          namesIn(item, found);
+        });
+      } else if (expr && typeof expr === "object") {
+        if (expr.k === "name") {
+          found[expr.name] = true;
+        }
+        if (expr.k === "quant") {
+          found[expr.variable] = true;
+        }
+        Object.keys(expr).forEach(function(key) {
+          namesIn(expr[key], found);
+        });
+      }
+      return found;
+    }
+    function expandDefines(parsed) {
+      var defined = {};
+      (parsed.defines || []).forEach(function(item) {
+        if (BUILT_IN[item.name] || KEYWORDS[item.name]) {
+          throw fail(0, "define cannot give a new meaning to " + item.name + ", which the language has.");
+        }
+        if (defined[item.name]) {
+          throw fail(0, item.name + " is defined twice.");
+        }
+        item.params.forEach(function(param, i) {
+          if (item.params.indexOf(param) !== i) {
+            throw fail(0, "The definition of " + item.name + " names the parameter " + param + " twice.");
+          }
+        });
+        defined[item.name] = item;
+      });
+      function expand(expr, using) {
+        var item;
+        var args;
+        var taken;
+        var rename;
+        var body;
+        if (Array.isArray(expr)) {
+          return expr.map(function(part) {
+            return expand(part, using);
+          });
+        }
+        if (!expr || typeof expr !== "object") {
+          return expr;
+        }
+        if (expr.k === "name" && defined[expr.name] && !defined[expr.name].params.length) {
+          expr = { k: "call", name: expr.name, args: [] };
+        }
+        if (expr.k === "call" && defined[expr.name]) {
+          item = defined[expr.name];
+          if (using.indexOf(item.name) !== -1) {
+            throw fail(0, "The definition of " + item.name + " uses itself" + (using.length > 1 ? ", by way of " + using.slice(using.indexOf(item.name) + 1).join(", ") : "") + ".");
+          }
+          if (expr.args.length !== item.params.length) {
+            throw fail(0, item.name + " takes " + item.params.length + " argument" + (item.params.length === 1 ? "" : "s") + " (" + item.params.join(", ") + "), not " + expr.args.length + ".");
+          }
+          args = expand(expr.args, using);
+          taken = namesIn(args);
+          rename = /* @__PURE__ */ Object.create(null);
+          body = renameBound(item.body, taken, Object.assign(namesIn(item.body), taken));
+          item.params.forEach(function(param, i) {
+            rename[param] = args[i];
+          });
+          return expand(copyExpr(body, rename), using.concat(item.name));
+        }
+        var out = {};
+        Object.keys(expr).forEach(function(key) {
+          out[key] = expand(expr[key], using);
+        });
+        return out;
+      }
+      return (parsed.constraints || []).map(function(constraint) {
+        return Object.assign({}, constraint, { body: expand(constraint.body, []) });
+      });
+    }
+    function renameBound(expr, taken, avoid) {
+      var counter = 0;
+      function fresh(name) {
+        var candidate;
+        do {
+          counter += 1;
+          candidate = name + "_" + counter;
+        } while (avoid[candidate]);
+        avoid[candidate] = true;
+        return candidate;
+      }
+      function walk(part, rename) {
+        var out;
+        if (Array.isArray(part)) {
+          return part.map(function(item) {
+            return walk(item, rename);
+          });
+        }
+        if (!part || typeof part !== "object") {
+          return part;
+        }
+        if (part.k === "name") {
+          return Object.prototype.hasOwnProperty.call(rename, part.name) ? { k: "name", name: rename[part.name] } : part;
+        }
+        out = {};
+        if (part.k === "quant") {
+          var inner = Object.assign(/* @__PURE__ */ Object.create(null), rename);
+          var variable = part.variable;
+          if (taken[variable]) {
+            variable = fresh(variable);
+            inner[part.variable] = variable;
+          } else {
+            delete inner[part.variable];
+          }
+          Object.keys(part).forEach(function(key) {
+            out[key] = walk(part[key], key === "collection" ? rename : inner);
+          });
+          out.variable = variable;
+          if (part.below && Object.prototype.hasOwnProperty.call(rename, part.below)) {
+            out.below = rename[part.below];
+          }
+          return out;
+        }
+        Object.keys(part).forEach(function(key) {
+          out[key] = walk(part[key], rename);
+        });
+        return out;
+      }
+      return walk(expr, /* @__PURE__ */ Object.create(null));
+    }
+    var REPLACED = {
+      reachableVia: "reachableVia is now reachableStd(a, b, Connection, directed) or reachableStd(a, b, Connection, undirected): it follows the src and dst pointers of the connections, in one direction or in both.",
+      connected: "connected is now connectedStd(a, b, Connection, directed) or connectedStd(a, b, Connection, undirected): it reads the src and dst pointers of the connections, in one direction or in both."
+    };
     function notInLean(name) {
-      return "The Lean check does not accept " + name + " yet.";
+      return REPLACED[name] || "The Lean check does not accept " + name + " yet.";
     }
     function checkText2(text) {
       var parsed;
@@ -1512,7 +1719,7 @@ var require_constraintCheck = __commonJS({
         if (!part || typeof part !== "object") {
           return;
         }
-        if ((part.k === "call" || part.k === "attr") && NOT_IN_LEAN[part.name] && (part.k === "call" || part.name === "siblings")) {
+        if (part.k === "call" && REPLACED[part.name]) {
           found[part.name] = true;
         }
         Object.keys(part).forEach(function(key) {
@@ -1527,10 +1734,11 @@ var require_constraintCheck = __commonJS({
           messages: [{ severity: "error", message: err.message || String(err) }]
         };
       }
-      if (parsed.defines.length) {
-        found.define = true;
+      try {
+        walk(expandDefines(parsed));
+      } catch (err) {
+        return { ok: false, messages: [{ severity: "error", message: err.message || String(err) }] };
       }
-      walk(parsed.constraints);
       return {
         ok: !Object.keys(found).length,
         messages: Object.keys(found).map(function(name) {
@@ -1547,7 +1755,9 @@ var require_constraintCheck = __commonJS({
       writeStored,
       parseText,
       checkText: checkText2,
-      NOT_IN_LEAN,
+      expandDefines,
+      REPLACED,
+      BUILT_IN,
       notInLean
     };
     if (typeof module2 === "object" && module2 && module2.exports) {
@@ -8233,9 +8443,7 @@ var Any = keyword("Any", /any/);
 var Children = keyword("Children", /children/);
 var Parent = keyword("Parent", /parent/);
 var Siblings = keyword("Siblings", /siblings/);
-var ReachableVia = keyword("ReachableVia", /reachableVia/);
 var ReachableBy = keyword("ReachableBy", /reachableBy/);
-var Connected = keyword("Connected", /connected/);
 var PointingTo = keyword("PointingTo", /pointingTo/);
 var Unique = keyword("Unique", /unique/);
 var Equals = createToken({ name: "Equals", pattern: /==/ });
@@ -8332,9 +8540,7 @@ var baseTokens = [
   Children,
   Parent,
   Siblings,
-  ReachableVia,
   ReachableBy,
-  Connected,
   PointingTo,
   Unique,
   // Identifier last
@@ -8426,9 +8632,7 @@ var ConstraintParser = class extends CstParser {
       { ALT: () => this.CONSUME(Any) },
       { ALT: () => this.CONSUME(IsEmpty) },
       { ALT: () => this.CONSUME(Unique) },
-      { ALT: () => this.CONSUME(ReachableVia) },
       { ALT: () => this.CONSUME(ReachableBy) },
-      { ALT: () => this.CONSUME(Connected) },
       { ALT: () => this.CONSUME(PointingTo) },
       { ALT: () => this.CONSUME(Identifier) }
     ]);
@@ -8635,9 +8839,7 @@ var ConstraintVisitor = class {
     else if (children.Any) functionName = "any";
     else if (children.IsEmpty) functionName = "isEmpty";
     else if (children.Unique) functionName = "unique";
-    else if (children.ReachableVia) functionName = "reachableVia";
     else if (children.ReachableBy) functionName = "reachableBy";
-    else if (children.Connected) functionName = "connected";
     else if (children.PointingTo) functionName = "pointingTo";
     else if (children.Identifier) functionName = children.Identifier[0].image;
     else throw new Error("Unknown function");
@@ -9030,17 +9232,17 @@ Expression: ${expression}` : void 0
       case "isEmpty":
         return { text: `${args[0]} is empty` };
       case "all":
-        return { text: `all elements in ${args[0]} satisfy the condition` };
+        return { text: `for every ${args[0]}: ${args[1] || "the condition holds"}` };
       case "any":
-        return { text: `some element in ${args[0]} satisfies the condition` };
+        return { text: `for some ${args[0]}: ${args[1] || "the condition holds"}` };
       case "unique":
         return { text: `all ${args[1] || "values"} in ${args[0]} are unique` };
-      case "reachableVia":
-        return { text: `${args[0]} can reach ${args[1]} via ${args[2] || "connections"}` };
+      case "reachableStd":
+        return { text: `a chain of one or more ${args[2] || "connections"} leads from ${args[0]} to ${args[1]}` + (args[3] === "undirected" ? ", each read in either direction" : ", each followed from src to dst") };
+      case "connectedStd":
+        return { text: args[3] === "undirected" ? `a ${args[2] || "connection"} runs between ${args[0]} and ${args[1]}, in either direction` : `a ${args[2] || "connection"} runs from ${args[0]} to ${args[1]}` };
       case "reachableBy":
-        return { text: `${args[0]} can reach ${args[1]} following ${args[2] || "pointer"} links` };
-      case "connected":
-        return { text: `${args[0]} is directly connected to ${args[1]}` };
+        return { text: `following ${args[2] || "a pointer"} one or more times leads from ${args[0]} to ${args[1]}` };
       case "pointingTo":
         return { text: `all ${args[1] || "elements"} whose ${args[2] || "pointer"} points to ${args[0]}` };
       case "children":

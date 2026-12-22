@@ -19,3 +19,13 @@ First release, to become 0.1.0.
 - The *ConstraintManager* tab for writing and checking rules, and the CheckWithLean plugin for scripts.
 - `always` rules about behavior over time, for languages with a theory. The equations of a theory are written by hand and trusted.
 - Optional: drafting rules from plain English with a language model, and checking every commit.
+- In the Lean check: `define`, `all(x in C, ...)` and `any(x in C, ...)` over any collection, `pointingTo(x, T, "p")`, `x.siblings`,
+  and `x in y.children`.
+- `connectedStd` and `reachableStd`, which read the `src` and `dst` of a connection, directed or undirected as the rule says, and
+  `reachableBy` for chains of a pointer. Reaching is proved once for every model (`WebGMELean.Reach`).
+- Functions written in Lean, given to rules by a theory on the server. Theories can be kept in one folder per project kind.
+- After each rule, the check asks Lean what the proof rests on. A proof that needs `sorry` or an axiom of its own gets no verdict.
+
+### Changed
+
+- `reachableVia` and `connected` are replaced by `reachableStd` and `connectedStd`. The check says so when it meets them.

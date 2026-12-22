@@ -35,9 +35,7 @@ export const Any = keyword('Any', /any/);
 export const Children = keyword('Children', /children/);
 export const Parent = keyword('Parent', /parent/);
 export const Siblings = keyword('Siblings', /siblings/);
-export const ReachableVia = keyword('ReachableVia', /reachableVia/);
 export const ReachableBy = keyword('ReachableBy', /reachableBy/);
-export const Connected = keyword('Connected', /connected/);
 export const PointingTo = keyword('PointingTo', /pointingTo/);
 export const Unique = keyword('Unique', /unique/);
 
@@ -150,9 +148,7 @@ const baseTokens: TokenType[] = [
   Children,
   Parent,
   Siblings,
-  ReachableVia,
   ReachableBy,
-  Connected,
   PointingTo,
   Unique,
   

@@ -301,6 +301,9 @@
         var contained;
         var chain;
         var index;
+        if (expr.within === 'collection') {
+            return collectionOf(expr.collection, env, types, scopeType, modelName);
+        }
         if (!types[expr.domain]) {
             throw new Error('Unknown concept "' + expr.domain + '".');
         }
@@ -335,6 +338,255 @@
     // The node a `descendants(T, m)` call looks below, or null for the scope.
     function descendantsBelow(expr) {
         return expr.args[1] ? expr.args[1].name : null;
+    }
+
+    var fresh = 0;
+
+    // A name for a variable of the generated code that no rule can use: rule variables do not start with `_`.
+    function freshVar(stem) {
+        fresh += 1;
+        return '_' + stem + fresh;
+    }
+
+    // Every node in the scope, below it, as FCO. Only with `.siblings`, `.children` in all/any, and reachableBy.
+    function allNodes(modelName) {
+        return descendantsCollection('FCO', modelName);
+    }
+
+    // The children of x as nodes, not as ids, so that all/any can read them.
+    function childNodes(expr, env, types, scopeType) {
+        var node = freshVar('n');
+        return '(' + allNodes(env.model) + '.filter fun (' + node + ' : FCO) => ' + node + '._parent == some ' +
+            fcoView(expr, env, types, scopeType) + '._id)';
+    }
+
+    // The other nodes in the parent of x. Empty for the scope itself, whose parent the check does not read.
+    function siblingNodes(expr, env, types, scopeType) {
+        var node = freshVar('n');
+        var x = fcoView(expr, env, types, scopeType);
+        return '(' + allNodes(env.model) + '.filter fun (' + node + ' : FCO) => ' + node + '._parent == ' + x + '._parent && ' +
+            node + '._id != ' + x + '._id)';
+    }
+
+    // The parts of `pointingTo(x, T, "p")`: the elements of type T whose pointer p points at x.
+    function pointingArgs(expr) {
+        var args = expr.args || [];
+        var pointer = args[2] && (args[2].k === 'str' ? args[2].v : args[2].k === 'name' ? args[2].name : null);
+        if (args.length !== 3 || args[1].k !== 'name' || !pointer) {
+            throw new Error('pointingTo takes an element, a concept and a pointer, as in pointingTo(s, Transition, "dst").');
+        }
+        return {item: args[0], concept: args[1].name, pointer: pointer};
+    }
+
+    function pointingTo(expr, env, types, scopeType) {
+        var parts = pointingArgs(expr);
+        var t = freshVar('p');
+        var next = {model: env.model, vars: Object.create(env.vars)};
+        if (!types[parts.concept]) {
+            throw new Error('Unknown concept "' + parts.concept + '".');
+        }
+        if (!inherited(types, parts.concept, 'pointers').some(function (item) { return item.name === parts.pointer; })) {
+            throw new Error(parts.concept + ' has no pointer "' + parts.pointer + '", which pointingTo(...) reads.');
+        }
+        next.vars[t] = {lean: t, typeName: parts.concept};
+        return '(' + descendantsCollection(parts.concept, env.model) + '.filter fun (' + t + ' : ' + leanIdent(parts.concept) +
+            ') => decide ' + wrapped(translateProp({k: 'bin', op: '==', left: {k: 'ptr', expr: {k: 'name', name: t}, name: parts.pointer},
+            right: parts.item}, next, types, scopeType)) + ')';
+    }
+
+    /**
+     * What `all(x in C, ...)` and `any(x in C, ...)` range over: the Lean list, and the concept of its elements. Children and
+     * siblings are nodes of any concept, so only what every node has can be read from them.
+     */
+    function collectionOf(expr, env, types, scopeType, modelName) {
+        var at = Object.assign({}, env, {model: modelName || env.model});
+        var bound;
+        var members;
+        if (expr && expr.k === 'name' && types[expr.name]) {
+            return quantDomain({domain: expr.name, within: 'children'}, types, scopeType, at.model, at);
+        }
+        if (expr && expr.k === 'call' && expr.name === 'descendants') {
+            return {list: translateExpr(expr, at, types, scopeType), elementType: descendantsArg(expr)};
+        }
+        if (expr && expr.k === 'call' && expr.name === 'pointingTo') {
+            return {list: pointingTo(expr, at, types, scopeType), elementType: pointingArgs(expr).concept};
+        }
+        if (expr && expr.k === 'attr' && expr.name === 'children') {
+            return {list: childNodes(expr.expr, at, types, scopeType), elementType: 'FCO'};
+        }
+        if (expr && expr.k === 'attr' && expr.name === 'siblings') {
+            return {list: siblingNodes(expr.expr, at, types, scopeType), elementType: 'FCO'};
+        }
+        if (expr && expr.k === 'set' && expr.index && expr.index.k === 'str' && expr.expr.k === 'name') {
+            bound = boundVar(at, expr.expr.name);
+            inherited(types, bound ? bound.typeName : '', 'sets').forEach(function (item) {
+                if (item.name === expr.index.v) {
+                    members = item.memberTypes || [];
+                }
+            });
+            if (members && members.length === 1 &&
+                    !holdsIds(types, declaringType(types, bound.typeName, 'sets', expr.index.v), members)) {
+                return {list: translateExpr(expr, at, types, scopeType), elementType: members[0]};
+            }
+            throw new Error('all and any can range over a set only when it holds elements of one concept.');
+        }
+        throw new Error('all and any range over a concept, descendants(...), pointingTo(...), a set, x.children or x.siblings.');
+    }
+
+    /** `connectedStd(a, b, Connection, directed)`: a connection runs from a to b; `undirected`: in either direction. */
+    function direction(expr, form) {
+        var word = expr.args[3];
+        if (expr.args.length !== 4 || expr.args[2].k !== 'name' || !word || word.k !== 'name' ||
+                (word.name !== 'directed' && word.name !== 'undirected')) {
+            throw new Error(form + ' takes two elements, a connection concept and directed or undirected, as in ' +
+                form + '(a, b, Flow, directed).');
+        }
+        return word.name;
+    }
+
+    // connectedStd(...) as the `exists` it stands for, so that it is proved and explained like one.
+    function desugar(constraints) {
+        function walk(expr) {
+            var out;
+            var c;
+            var way;
+            var arrow;
+            if (Array.isArray(expr)) {
+                return expr.map(walk);
+            }
+            if (!expr || typeof expr !== 'object') {
+                return expr;
+            }
+            if (expr.k === 'call' && expr.name === 'connectedStd') {
+                way = direction(expr, 'connectedStd');
+                c = {k: 'name', name: freshVar('c')};
+                arrow = function (from, to) {
+                    return {k: 'bin', op: 'and',
+                        left: {k: 'bin', op: '==', left: {k: 'ptr', expr: c, name: 'src'}, right: walk(from)},
+                        right: {k: 'bin', op: '==', left: {k: 'ptr', expr: c, name: 'dst'}, right: walk(to)}};
+                };
+                return {k: 'quant', q: 'exists', variable: c.name, domain: expr.args[2].name, within: 'descendants', below: null,
+                    condition: null, body: way === 'directed' ? arrow(expr.args[0], expr.args[1]) :
+                        {k: 'bin', op: 'or', left: arrow(expr.args[0], expr.args[1]), right: arrow(expr.args[1], expr.args[0])}};
+            }
+            out = {};
+            Object.keys(expr).forEach(function (key) {
+                out[key] = walk(expr[key]);
+            });
+            return out;
+        }
+        return constraints.map(function (constraint) {
+            return Object.assign({}, constraint, {body: walk(constraint.body)});
+        });
+    }
+
+    /**
+     * The parts of `reachableStd(a, b, Connection, directed | undirected)` and `reachableBy(a, b, "pointer")`: a chain of one or more
+     * connections, or of pointers, leads from a to b.
+     */
+    function reachArgs(expr, types) {
+        var args = expr.args || [];
+        var pointer;
+        if (expr.name === 'reachableStd') {
+            var way = direction(expr, 'reachableStd');
+            if (!types[args[2].name]) {
+                throw new Error('Unknown concept "' + args[2].name + '".');
+            }
+            ['src', 'dst'].forEach(function (end) {
+                if (!inherited(types, args[2].name, 'pointers').some(function (item) { return item.name === end; })) {
+                    throw new Error(args[2].name + ' has no pointer "' + end + '", which reachableStd(...) follows.');
+                }
+            });
+            return {a: args[0], b: args[1], connection: args[2].name, both: way === 'undirected',
+                key: 'std ' + args[2].name + ' ' + way, concepts: [args[2].name]};
+        }
+        pointer = args[2] && (args[2].k === 'str' ? args[2].v : args[2].k === 'name' ? args[2].name : null);
+        if (args.length !== 3 || !pointer) {
+            throw new Error('reachableBy takes two elements and a pointer, as in reachableBy(a, b, "next").');
+        }
+        if (!Object.keys(types).some(function (name) {
+            return (types[name].pointers || []).some(function (item) { return item.name === pointer; });
+        })) {
+            throw new Error('No concept has a pointer "' + pointer + '", which reachableBy(...) follows.');
+        }
+        return {a: args[0], b: args[1], pointer: pointer, key: 'pointer ' + pointer, concepts: ['FCO']};
+    }
+
+    function reachCalls(constraints, types) {
+        var found = [];
+        eachExpr(constraints, function (expr) {
+            if (expr.k === 'call' && (expr.name === 'reachableStd' || expr.name === 'reachableBy')) {
+                var parts = reachArgs(expr, types);
+                if (!found.some(function (other) { return other.key === parts.key; })) {
+                    found.push(parts);
+                }
+            }
+        });
+        return found;
+    }
+
+    function reachName(parts) {
+        return leanFix.derivedIdent('_reach', parts.pointer ? 'by_' + parts.pointer :
+            parts.connection + (parts.both ? '_undirected' : '_directed'));
+    }
+
+    // The graph that reachableStd or reachableBy walks: one arrow per connection, or per pointer that is set.
+    function reachDef(parts, scopeType) {
+        var scope = leanIdent(scopeType);
+        var arrows = parts.pointer ?
+            '(' + scope + '.toFCO checked :: ' + allNodes('checked') + ').filterMap fun n =>\n' +
+                '      _edge ' + scope + ' (some n._id) (n._pointers.lookup ' + leanString(parts.pointer) + ')' :
+            descendantsCollection(parts.connection, 'checked') + '.filterMap fun c =>\n' +
+                '      _edge ' + scope + ' (c._pointers.lookup "src") (c._pointers.lookup "dst")';
+        return [
+            '-- ' + (parts.pointer ? 'One arrow for each pointer ' + parts.pointer + ' that is set.' :
+                'One arrow for each ' + parts.connection + (parts.both ? ', in both directions.' : ', from src to dst.')),
+            'def ' + reachName(parts) + ' (checked : ' + scope + ') [_Numbered ' + scope + '] [_Descendants ' + scope + ' ' +
+                leanIdent(parts.concepts[0]) + '] : WebGMELean.Graph :=',
+            '  let g : WebGMELean.Graph := ⟨' + arrows + '⟩',
+            '  ' + (parts.both ? 'g.both' : 'g'),
+            ''
+        ];
+    }
+
+    function reachProp(expr, env, types, scopeType) {
+        var parts = reachArgs(expr, types);
+        function number(item) {
+            return '(_numberOf ' + leanIdent(scopeType) + ' ' + fcoView(item, env, types, scopeType) + '._id)';
+        }
+        return '((' + reachName(parts) + ' ' + env.model + ').Path ' + number(parts.a) + ' ' + number(parts.b) + ')';
+    }
+
+    // Functions that a theory of the set gives to rules (docs/always.md). Set by buildProgram.
+    var helpers = {};
+    var VALUE_TYPES = {Nat: true, Int: true, String: true, Bool: true, Float: true};
+
+    function helperCall(expr, env, types, scopeType) {
+        var helper = helpers[expr.name];
+        var given = expr.args.slice();
+        var wanted = helper.args.filter(function (kind) { return kind !== 'model'; }).length;
+        var args;
+        if (given.length !== wanted) {
+            throw new Error(expr.name + ' takes ' + wanted + ' argument' + (wanted === 1 ? '' : 's') + ' (' +
+                helper.args.filter(function (kind) { return kind !== 'model'; }).join(', ') + '), not ' + given.length + '.');
+        }
+        args = helper.args.map(function (kind) {
+            var arg;
+            var bound;
+            if (kind === 'model') {
+                return env.model;
+            }
+            arg = given.shift();
+            if (VALUE_TYPES[kind] || /^List /.test(kind)) {
+                return wrapped(translateExpr(arg, env, types, scopeType));
+            }
+            bound = arg.k === 'name' ? boundVar(env, arg.name) : null;
+            if (bound && bound.typeName && !isSubtype(types, bound.typeName, kind)) {
+                throw new Error(expr.name + ' takes a ' + kind + ', and ' + arg.name + ' is a ' + bound.typeName + '.');
+            }
+            return kind === 'FCO' ? fcoView(arg, env, types, scopeType) : wrapped(translateExpr(arg, env, types, scopeType));
+        });
+        return '(' + helper.lean + (args.length ? ' ' + args.join(' ') : '') + ')';
     }
 
     /**
@@ -499,6 +751,10 @@
                 throw new Error('A constraint that reads .children needs the whole model; ' +
                     'turn off "Constraints only".');
             }
+            if (needsAllNodes(expr)) {
+                throw new Error('A constraint that reads ' + (expr.k === 'call' ? expr.name : '.siblings') +
+                    ' needs the whole model; turn off "Constraints only".');
+            }
         });
         (concepts || []).forEach(function (name) {
             named[name] = true;
@@ -535,8 +791,16 @@
         });
     }
 
-    // Concepts read through `descendants(T)`, in the order they first appear.
-    function descendantTypes(constraints) {
+    // Forms that read every node of the scope: siblings, children in all/any, and chains of pointers.
+    function needsAllNodes(expr) {
+        return (expr.k === 'attr' && expr.name === 'siblings') ||
+            (expr.k === 'quant' && expr.within === 'collection' && expr.collection && expr.collection.k === 'attr' &&
+                expr.collection.name === 'children') ||
+            (expr.k === 'call' && expr.name === 'reachableBy');
+    }
+
+    // Concepts read through `descendants(T)` and the forms built on it, in the order they first appear.
+    function descendantTypes(constraints, types) {
         var found = [];
         function note(name) {
             if (found.indexOf(name) === -1) {
@@ -555,6 +819,18 @@
             }
             if (expr.k === 'call' && expr.name === 'supported') {
                 supportArgs(expr).concepts.forEach(note);
+            }
+            if (expr.k === 'call' && expr.name === 'pointingTo') {
+                note(pointingArgs(expr).concept);
+            }
+            if (expr.k === 'call' && (expr.name === 'reachableStd' || expr.name === 'reachableBy')) {
+                reachArgs(expr, types || {}).concepts.forEach(note);
+            }
+            if (expr.k === 'call' && helpers[expr.name]) {
+                (helpers[expr.name].descendants || []).forEach(note);
+            }
+            if (needsAllNodes(expr)) {
+                note('FCO');
             }
             Object.keys(expr).forEach(function (key) {
                 var value = expr[key];
@@ -613,11 +889,12 @@
         });
         return Object.keys(needed).sort().map(function (host) {
             return '[_Contained ' + leanIdent(scopeType) + ' ' + leanIdent(host) + ']';
-        }).concat(descendantTypes(constraints).map(function (typeName) {
+        }).concat(descendantTypes(constraints, types).map(function (typeName) {
             return '[_Descendants ' + leanIdent(scopeType) + ' ' + leanIdent(typeName) + ']';
         })).concat(belowTypes(constraints).map(function (typeName) {
             return '[_Below ' + leanIdent(scopeType) + ' ' + leanIdent(typeName) + ']';
-        }), supportCalls(constraints).length ? ['[_Numbered ' + leanIdent(scopeType) + ']'] : []).join(' ');
+        }), supportCalls(constraints).length || reachCalls(constraints, types).length ?
+            ['[_Numbered ' + leanIdent(scopeType) + ']'] : []).join(' ');
     }
 
     // Says which names a concept has when a constraint asks for one it has not.
@@ -704,7 +981,7 @@
                 return '(' + fcoView(expr.expr, env, types, scopeType) + ')._containment';
             }
             if (expr.name === 'siblings') {
-                throw new Error(constraintCheck.notInLean('siblings'));
+                return siblingNodes(expr.expr, env, types, scopeType);
             }
             assertPlainPointer(expr, env, types);
             assertMember(expr.expr, 'attributes', expr.name, env, types);
@@ -736,8 +1013,18 @@
             return '(' + translateExpr(expr.expr, env, types, scopeType) + ').' + leanIdent(expr.index.v);
         }
         if (expr.k === 'call') {
-            if (constraintCheck.NOT_IN_LEAN[expr.name]) {
+            if (constraintCheck.REPLACED[expr.name]) {
                 throw new Error(constraintCheck.notInLean(expr.name));
+            }
+            if (expr.name === 'pointingTo') {
+                return pointingTo(expr, env, types, scopeType);
+            }
+            if (expr.name === 'reachableStd' || expr.name === 'reachableBy') {
+                return '(decide ' + reachProp(expr, env, types, scopeType) + ')';
+            }
+            if (helpers[expr.name]) {
+                return helpers[expr.name].returns === 'Prop' ? '(decide ' + helperCall(expr, env, types, scopeType) + ')' :
+                    helperCall(expr, env, types, scopeType);
             }
             if (expr.name === 'parent' || expr.name === 'children') {
                 throw new Error('Write x.' + expr.name + ' instead of ' + expr.name + '(x).');
@@ -864,6 +1151,12 @@
         var left = nodeId(expr.left);
         var right = nodeId(expr.right);
         var ids;
+        if (expr.op === 'in' && left && expr.right.k === 'attr' && expr.right.name === 'children') {
+            return {left: left.term, right: fcoView(expr.right.expr, env, types, scopeType) + '._containment'};
+        }
+        if (expr.op === 'in' && left && expr.right.k === 'attr' && expr.right.name === 'siblings') {
+            return {left: left.term, right: '(' + siblingNodes(expr.right.expr, env, types, scopeType) + '.map fun _s => _s._id)'};
+        }
         if (expr.op === 'in') {
             ids = left && expr.right.k === 'set' && expr.right.index && expr.right.index.k === 'str' &&
                 idsOf(expr.right, 'sets', expr.right.index.v, left);
@@ -930,6 +1223,9 @@
         if (expr.k === 'call' && expr.name === 'count') {
             return 'Nat';
         }
+        if (expr.k === 'call' && helpers[expr.name] && VALUE_TYPES[helpers[expr.name].returns]) {
+            return helpers[expr.name].returns;
+        }
         return null;
     }
 
@@ -965,6 +1261,12 @@
         }
         if (expr.k === 'call' && expr.name === 'supported') {
             return supportedProp(expr, env, types, scopeType);
+        }
+        if (expr.k === 'call' && (expr.name === 'reachableStd' || expr.name === 'reachableBy')) {
+            return reachProp(expr, env, types, scopeType);
+        }
+        if (expr.k === 'call' && helpers[expr.name] && helpers[expr.name].returns === 'Prop') {
+            return helperCall(expr, env, types, scopeType);
         }
         if (expr.k === 'bin') {
             if (expr.op === 'and' || expr.op === 'or' || expr.op === 'implies') {
@@ -1975,15 +2277,33 @@
             if (!theory) {
                 throw new Error('There is no theory "' + name + '" on this server.');
             }
-            if (theory.scope !== scopeType) {
+            if (theory.scope && theory.scope !== scopeType) {
                 throw new Error('The theory ' + name + ' is about ' + theory.scope + ', not ' + scopeType + '.');
             }
-            theory.reads.forEach(function (concept) {
+            (theory.reads || []).forEach(function (concept) {
                 if (!types[concept]) {
                     throw new Error('The theory ' + name + ' needs the concept ' + concept + ', which this language does not have.');
                 }
             });
             return theory;
+        });
+        used.forEach(function (theory) {
+            Object.keys(theory.functions || {}).forEach(function (name) {
+                var helper = theory.functions[name];
+                if (constraintCheck.BUILT_IN[name] || helpers[name]) {
+                    throw new Error('The theory ' + theory.name + ' gives rules a function ' + name + ', which ' +
+                        (helpers[name] ? 'another theory of this set gives too.' : 'the language has.'));
+                }
+                (helper.args || []).concat(helper.descendants || []).forEach(function (kind) {
+                    var concept = kind.replace(/^List /, '');
+                    if (kind !== 'model' && !VALUE_TYPES[concept] && !types[concept]) {
+                        throw new Error('The function ' + name + ' of the theory ' + theory.name + ' needs the concept ' + concept +
+                            ', which this language does not have.');
+                    }
+                });
+                helpers[name] = {lean: theory.name + '.' + (helper.lean || name), args: helper.args || [], returns: helper.returns || 'Prop',
+                    descendants: helper.descendants || []};
+            });
         });
         var names = Object.assign.apply(null, [{}].concat(used.map(function (theory) { return theory.names || {}; })));
         function known(name) {
@@ -2026,6 +2346,7 @@
         var list;
         var condition;
         var enough;
+        theories = theories.filter(function (item) { return item.quantities; });
         if (!theories.length) {
             throw new Error('A rule with "always" needs a theory of how the model behaves: uses <theory>.');
         }
@@ -2097,10 +2418,17 @@
     }
 
     function theoryConditions(theory) {
-        return Object.keys(theory.conditions).map(function (item) {
+        return Object.keys(theory.conditions || {}).map(function (item) {
             return 'theorem ' + leanIdent(THEORY + theory.name + '_' + item + '_holds') + ' : ' + theory.name + '.' + item + ' checkedModel := by decide +kernel';
         }).concat('');
     }
+
+    // Only with reachableStd and reachableBy: an arrow between two nodes of the model, or none if an end lies outside it.
+    var REACH_PRELUDE = [
+        'def _edge (scope : Type) [_Numbered scope] (source target : Option _NodeId) : Option (Nat × Nat) :=',
+        '  (source.bind (_Numbered.number scope)).bind fun x => (target.bind (_Numbered.number scope)).map fun y => (x, y)',
+        ''
+    ];
 
     function buildProgram(options) {
         var domainSource = String(options && options.domainSource || '');
@@ -2127,6 +2455,7 @@
         var descendantsUsed;
         var prelude = [];
         var supports = [];
+        var reaches = [];
         var below = [];
         var library;
         var libraryImport;
@@ -2139,22 +2468,23 @@
         if (!scopeType || !types[scopeType]) {
             return fail('Lean has no structure for ' + (scopeType || 'the model') + '.');
         }
+        helpers = {};
+        fresh = 0;
         try {
             parsed = constraintCheck.parseText(text);
+            parsed.constraints = desugar(constraintCheck.expandDefines(parsed));
         } catch (err) {
             return fail(err.message || String(err));
-        }
-        if (parsed.defines && parsed.defines.length) {
-            return fail(constraintCheck.notInLean('define'));
         }
         try {
             var nodesById = {};
             var parentOf = {};
-            theories = applyTheories(parsed, options.theories, types, scopeType).filter(function () {
-                return parsed.constraints.some(isAlways);
+            // A theory with laws is needed only by rules with `always`; one with functions, by the rules that call them.
+            theories = applyTheories(parsed, options.theories, types, scopeType).filter(function (theory) {
+                return theory.functions || parsed.constraints.some(isAlways);
             });
             theories.forEach(function (theory) {
-                reads = reads.concat(theory.reads.filter(function (name) { return reads.indexOf(name) === -1; }));
+                reads = reads.concat((theory.reads || []).filter(function (name) { return reads.indexOf(name) === -1; }));
             });
             if (options.constraintsOnly) {
                 nodes = readableNodes(nodes, rootId, parsed.constraints, types, reads);
@@ -2188,7 +2518,7 @@
             readers = {};
             modelBody.push(emitContained(scopeType, types, nodes, rootId, readers));
             below = belowTypes(parsed.constraints);
-            descendantsUsed = descendantTypes(parsed.constraints);
+            descendantsUsed = descendantTypes(parsed.constraints, types);
             descendantsUsed = descendantsUsed.concat(reads.filter(function (name) {
                 return descendantsUsed.indexOf(name) === -1;
             }));
@@ -2200,12 +2530,19 @@
                 modelBody.push(emitDescendants(scopeType, types, ordered, rootId, descendantsUsed));
             }
             supports = supportCalls(parsed.constraints);
-            if (supports.length || below.length) {
+            reaches = reachCalls(parsed.constraints, types);
+            if (supports.length || below.length || reaches.length) {
                 prelude = prelude.concat(SUPPORT_PRELUDE);
                 modelBody.push(emitNumbering(scopeType, ordered, rootId));
                 modelBody.push(emitBelow(scopeType, below));
                 supports.forEach(function (parts) {
                     constraintDefs = constraintDefs.concat(supportDef(parts, types, scopeType));
+                });
+            }
+            if (reaches.length) {
+                prelude = prelude.concat(REACH_PRELUDE);
+                reaches.forEach(function (parts) {
+                    constraintDefs = constraintDefs.concat(reachDef(parts, scopeType));
                 });
             }
             env = {model: 'checked', vars: {}};
@@ -2217,7 +2554,7 @@
                 if (isAlways(constraint)) {
                     always.push(alwaysRule(constraint, theories, types, scopeType));
                     constraintDefs = constraintDefs.concat(constraint.definition);
-                    theorems = theorems.concat(constraint.theorems);
+                    theorems = theorems.concat(constraint.theorems, '#print axioms ' + leanIdent(constraint.name + '_holds'), '');
                     return;
                 }
                 var expr = translateProp(constraint.body, env, types, scopeType);
@@ -2239,6 +2576,8 @@
                     theorems.push('#eval IO.println (" ".intercalate (' + leanString(OFFENDING) + ' :: ' +
                         leanString(constraint.name) + ' :: (' + ids + ')))');
                 });
+                // What the proof rests on: a function of a theory could bring an axiom or `sorry` (axiomsOf).
+                theorems.push('#print axioms ' + leanIdent(constraint.name + '_holds'));
                 theorems.push('');
                 general = general.concat(generalTheorems(constraint, types, scopeType));
             });
@@ -2252,7 +2591,16 @@
         }
 
         monolithic = prelude.concat(modelBody, constraintDefs, theorems);
-        library = (theories.length ? ['Always', 'Network'] : []).concat(supports.length ? ['Argument'] : []).concat(usesOne(parsed.constraints) ? ['Coverage'] : []);
+        library = (theories.some(function (theory) { return theory.quantities; }) ? ['Always', 'Network'] : [])
+            .concat(supports.length ? ['Argument'] : []).concat(usesOne(parsed.constraints) ? ['Coverage'] : [])
+            .concat(reaches.length ? ['Reach'] : []);
+        theories.forEach(function (theory) {
+            (theory.library || []).forEach(function (name) {
+                if (library.indexOf(name) === -1) {
+                    library.push(name);
+                }
+            });
+        });
         libraryImport = library.map(function (name) { return 'import WebGMELean.' + name + '\n'; }).join('');
         return {
             ok: true,
@@ -2281,7 +2629,7 @@
             offending: offending,
             // What the constraints amount to for every model. Names no model: changes with the constraint text.
             general: general,
-            generalModule: general.length ? 'import WebGMELean.Coverage\nimport WebGMELean.Argument\nimport ' +
+            generalModule: general.length ? 'import WebGMELean.Coverage\nimport WebGMELean.Argument\nimport WebGMELean.Reach\nimport ' +
                 constraintsImport + '\n\nnamespace ' + namespace + '\n\n' +
                 general.map(function (item) { return item.source; }).join('\n\n') + '\n\n' +
                 general.map(function (item) { return '#print axioms ' + item.name; }).join('\n') +
@@ -2426,6 +2774,29 @@
             ? ' and ' + (found.length - OFFENDING_SHOWN) + ' more' : '') + '.';
     }
 
+    // The axioms of Lean itself. A proof that needs another one, or `sorryAx`, proves nothing about the model.
+    var STANDARD_AXIOMS = {propext: true, 'Classical.choice': true, 'Quot.sound': true};
+
+    /**
+     * What `#print axioms` said a theorem rests on beyond Lean's own axioms: a list, empty when nothing; null when it said nothing
+     * about the theorem.
+     */
+    function axiomsOf(logText, name) {
+        var log = String(logText || '').replace(/\r?\n\s*/g, ' ');
+        var names = [name, leanIdent(name)].map(function (item) { return item.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'); });
+        var match = new RegExp('\'(?:[^\'\\s]*\\.)?(?:' + names.join('|') + ')\' (does not depend on any axioms|depends on axioms: \\[([^\\]]*)\\])').exec(log);
+        if (!match) {
+            return null;
+        }
+        return (match[2] || '').split(',').map(function (item) { return item.trim(); }).filter(function (item) {
+            return item && !STANDARD_AXIOMS[item];
+        });
+    }
+
+    function axiomsText(extra) {
+        return 'The proof rests on ' + extra.join(', ') + ', which Lean takes on trust. No verdict.';
+    }
+
     // Lean names some of its errors: "error(lean.invalidField): ...". Its hints are about Lean, not the rule.
     function leanErrors(logText) {
         var errors = [];
@@ -2435,6 +2806,10 @@
             if (match) {
                 current = {line: Number(match[1]), message: match[2], lines: [match[2]]};
                 errors.push(current);
+                return;
+            }
+            if (/^.*:\d+:\d+:\s*(?:warning|info)\b/.test(line) || /^'[^']*' (?:does not depend on any axioms|depends on axioms)/.test(line)) {
+                current = null;
                 return;
             }
             if (current && line.trim() && line.indexOf(OFFENDING + ' ') !== 0 && !/^Hint: /.test(line)) {
@@ -2750,6 +3125,16 @@
         if (options.finished && options.exitCode !== 0 && !broken && !Object.keys(errors).length) {
             broken = 'Lean failed without naming a theorem.';
         }
+        // Only a rule settled by `decide`: one with `always` is built from other theorems, and one of those that Lean did not take
+        // is already "not shown".
+        var sourceLines = String(options.source || '').split(/\r?\n/);
+        decls.forEach(function (decl) {
+            var extra = decl.kind === 'theorem' && !errors[decl.name] && /_holds$/.test(decl.name) &&
+                / := by decide$/.test(sourceLines[decl.line - 1] || '') && axiomsOf(options.log, decl.name);
+            if (extra && extra.length) {
+                open[decl.name] = axiomsText(extra);
+            }
+        });
         theorems = decls.filter(function (decl) {
             return decl.kind === 'theorem';
         }).map(function (decl) {
@@ -2764,6 +3149,8 @@
             var term = '';
             if (errors[decl.name]) {
                 result.message = errors[decl.name];
+            } else if (open[decl.name]) {
+                result.message = open[decl.name];
             }
             if (generatorCheck(stem)) {
                 result.kind = 'generator';
@@ -2862,6 +3249,11 @@
             if (line.indexOf('#eval IO.println (" ".intercalate (' + leanString(OFFENDING)) === 0) {
                 return null;
             }
+            var printed = new RegExp('^#print axioms (' + LEAN_NAME + ')$').exec(line);
+            if (printed) {
+                // Kept for a verdict that stands; a broken rule's theorems say it after their own proofs.
+                return status[unquote(printed[1])] === 'proved' ? line : null;
+            }
             behavior = behavior && unquote(behavior[1]);
             if (behavior && status[behavior] !== 'proved' && (aboutBehavior(behavior) || (program.always || []).some(function (rule) {
                 return rule.constraint + '_holds' === behavior;
@@ -2879,7 +3271,7 @@
             }
             // The kernel alone needs half the time on a large rule, and more on the many small rules of the META.
             return 'theorem ' + leanIdent(stem + '_broken') + ' : ¬ (' + match[2] + ') := by decide' +
-                (stem.charAt(0) === '_' ? '' : ' +kernel' + elements(stem));
+                (stem.charAt(0) === '_' ? '' : ' +kernel' + elements(stem) + '\n#print axioms ' + leanIdent(stem + '_broken'));
         }).filter(function (line) {
             return line !== null;
         }).join('\n');
@@ -2908,7 +3300,8 @@
             options.finished = options.finished && !!nearest && nearest.kind === 'theorem';
         });
         decls.forEach(function (decl) {
-            accepted[decl.name] = options.finished && decl.kind === 'theorem' && !refused[decl.name];
+            var extra = axiomsOf(options.log, decl.name);
+            accepted[decl.name] = options.finished && decl.kind === 'theorem' && !refused[decl.name] && !(extra && extra.length);
         });
         options.results.theorems.forEach(function (theorem) {
             var name = theorem.name.replace(/_holds$/, '') + '_broken';

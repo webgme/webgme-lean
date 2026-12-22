@@ -433,8 +433,34 @@ Parser.prototype.parseCall = function (name) {
         }
     }
     this.expect(')');
+    if (name === 'all' || name === 'any') {
+        return quantOver(name, args);
+    }
     return {k: 'call', name: name, args: args};
 };
+
+/**
+ * `all(x in C, cond)` and `any(x in C, cond)`: for every, or for some, element x of the collection C. Unlike `forall`, C may be
+ * any collection: `descendants(T)`, `pointingTo(...)`, a set, `.children` or `.siblings`.
+ */
+function quantOver(name, args) {
+    var binder = args[0];
+    if (args.length !== 2 || !binder || binder.k !== 'bin' || binder.op !== 'in' || binder.left.k !== 'name') {
+        throw fail(0, name + ' takes an element of a collection and a condition, as in ' + name +
+            '(c in s.children, c.name != "").');
+    }
+    return {
+        k: 'quant',
+        q: name === 'all' ? 'forall' : 'exists',
+        variable: binder.left.name,
+        domain: null,
+        within: 'collection',
+        collection: binder.right,
+        below: null,
+        condition: null,
+        body: args[1]
+    };
+}
 
 Parser.prototype.parsePostfix = function (expr) {
     while (this.at('.') || this.at('->') || this.at('[')) {
@@ -463,11 +489,192 @@ function parseText(text) {
     return new Parser(tokenize(String(text || ''))).parseDocument();
 }
 
-// Forms that the language has and that leanCheck.js cannot put into Lean.
-var NOT_IN_LEAN = {reachableVia: true, reachableBy: true, connected: true, pointingTo: true, all: true, any: true, siblings: true};
+// Names a `define` may not take: the forms of the language.
+var BUILT_IN = {
+    count: true, sum: true, isEmpty: true, unique: true, descendants: true, supported: true, pointingTo: true,
+    reachableStd: true, reachableBy: true, connectedStd: true, all: true, any: true, children: true, parent: true,
+    siblings: true, always: true, one: true
+};
+
+// Copies an expression; `rename` maps variable names to others.
+function copyExpr(expr, rename) {
+    var out;
+    var inner;
+    if (Array.isArray(expr)) {
+        return expr.map(function (item) { return copyExpr(item, rename); });
+    }
+    if (!expr || typeof expr !== 'object') {
+        return expr;
+    }
+    if (expr.k === 'name' && Object.prototype.hasOwnProperty.call(rename, expr.name)) {
+        return copyExpr(rename[expr.name], {});
+    }
+    out = {};
+    inner = rename;
+    if (expr.k === 'quant') {
+        inner = Object.create(null);
+        Object.keys(rename).forEach(function (key) { inner[key] = rename[key]; });
+        delete inner[expr.variable];
+    }
+    Object.keys(expr).forEach(function (key) {
+        // A domain or collection is read outside the variable that ranges over it.
+        var scope = expr.k === 'quant' && (key === 'collection') ? rename : inner;
+        out[key] = copyExpr(expr[key], scope);
+    });
+    if (expr.k === 'quant' && expr.below && Object.prototype.hasOwnProperty.call(rename, expr.below)) {
+        var to = rename[expr.below];
+        if (!to || to.k !== 'name') {
+            throw fail(0, 'descendants(' + expr.domain + ', ' + expr.below + ') needs a variable in place of ' + expr.below + '.');
+        }
+        out.below = to.name;
+    }
+    return out;
+}
+
+// The variable names an expression uses anywhere, bound or free.
+function namesIn(expr, found) {
+    found = found || {};
+    if (Array.isArray(expr)) {
+        expr.forEach(function (item) { namesIn(item, found); });
+    } else if (expr && typeof expr === 'object') {
+        if (expr.k === 'name') {
+            found[expr.name] = true;
+        }
+        if (expr.k === 'quant') {
+            found[expr.variable] = true;
+        }
+        Object.keys(expr).forEach(function (key) { namesIn(expr[key], found); });
+    }
+    return found;
+}
+
+/**
+ * The constraints with every call of a `define`d name replaced by its body, the arguments in place of the parameters. The
+ * variables of a body are renamed where they would capture a name of an argument. A definition may use earlier ones and
+ * later ones, but not itself.
+ */
+function expandDefines(parsed) {
+    var defined = {};
+    (parsed.defines || []).forEach(function (item) {
+        if (BUILT_IN[item.name] || KEYWORDS[item.name]) {
+            throw fail(0, 'define cannot give a new meaning to ' + item.name + ', which the language has.');
+        }
+        if (defined[item.name]) {
+            throw fail(0, item.name + ' is defined twice.');
+        }
+        item.params.forEach(function (param, i) {
+            if (item.params.indexOf(param) !== i) {
+                throw fail(0, 'The definition of ' + item.name + ' names the parameter ' + param + ' twice.');
+            }
+        });
+        defined[item.name] = item;
+    });
+    function expand(expr, using) {
+        var item;
+        var args;
+        var taken;
+        var rename;
+        var body;
+        if (Array.isArray(expr)) {
+            return expr.map(function (part) { return expand(part, using); });
+        }
+        if (!expr || typeof expr !== 'object') {
+            return expr;
+        }
+        if (expr.k === 'name' && defined[expr.name] && !defined[expr.name].params.length) {
+            expr = {k: 'call', name: expr.name, args: []};
+        }
+        if (expr.k === 'call' && defined[expr.name]) {
+            item = defined[expr.name];
+            if (using.indexOf(item.name) !== -1) {
+                throw fail(0, 'The definition of ' + item.name + ' uses itself' +
+                    (using.length > 1 ? ', by way of ' + using.slice(using.indexOf(item.name) + 1).join(', ') : '') + '.');
+            }
+            if (expr.args.length !== item.params.length) {
+                throw fail(0, item.name + ' takes ' + item.params.length + ' argument' + (item.params.length === 1 ? '' : 's') +
+                    ' (' + item.params.join(', ') + '), not ' + expr.args.length + '.');
+            }
+            args = expand(expr.args, using);
+            // Rename the body's own variables away from every name in the arguments.
+            taken = namesIn(args);
+            rename = Object.create(null);
+            body = renameBound(item.body, taken, Object.assign(namesIn(item.body), taken));
+            item.params.forEach(function (param, i) {
+                rename[param] = args[i];
+            });
+            return expand(copyExpr(body, rename), using.concat(item.name));
+        }
+        var out = {};
+        Object.keys(expr).forEach(function (key) {
+            out[key] = expand(expr[key], using);
+        });
+        return out;
+    }
+    return (parsed.constraints || []).map(function (constraint) {
+        return Object.assign({}, constraint, {body: expand(constraint.body, [])});
+    });
+}
+
+// The expression with each quantified variable that is in `taken` renamed to a fresh name.
+function renameBound(expr, taken, avoid) {
+    var counter = 0;
+    function fresh(name) {
+        var candidate;
+        do {
+            counter += 1;
+            candidate = name + '_' + counter;
+        } while (avoid[candidate]);
+        avoid[candidate] = true;
+        return candidate;
+    }
+    function walk(part, rename) {
+        var out;
+        if (Array.isArray(part)) {
+            return part.map(function (item) { return walk(item, rename); });
+        }
+        if (!part || typeof part !== 'object') {
+            return part;
+        }
+        if (part.k === 'name') {
+            return Object.prototype.hasOwnProperty.call(rename, part.name) ? {k: 'name', name: rename[part.name]} : part;
+        }
+        out = {};
+        if (part.k === 'quant') {
+            var inner = Object.assign(Object.create(null), rename);
+            var variable = part.variable;
+            if (taken[variable]) {
+                variable = fresh(variable);
+                inner[part.variable] = variable;
+            } else {
+                delete inner[part.variable];
+            }
+            Object.keys(part).forEach(function (key) {
+                out[key] = walk(part[key], key === 'collection' ? rename : inner);
+            });
+            out.variable = variable;
+            if (part.below && Object.prototype.hasOwnProperty.call(rename, part.below)) {
+                out.below = rename[part.below];
+            }
+            return out;
+        }
+        Object.keys(part).forEach(function (key) {
+            out[key] = walk(part[key], rename);
+        });
+        return out;
+    }
+    return walk(expr, Object.create(null));
+}
+
+// Forms that the language once had and that read differently now.
+var REPLACED = {
+    reachableVia: 'reachableVia is now reachableStd(a, b, Connection, directed) or reachableStd(a, b, Connection, undirected): ' +
+        'it follows the src and dst pointers of the connections, in one direction or in both.',
+    connected: 'connected is now connectedStd(a, b, Connection, directed) or connectedStd(a, b, Connection, undirected): ' +
+        'it reads the src and dst pointers of the connections, in one direction or in both.'
+};
 
 function notInLean(name) {
-    return 'The Lean check does not accept ' + name + ' yet.';
+    return REPLACED[name] || 'The Lean check does not accept ' + name + ' yet.';
 }
 
 function checkText(text) {
@@ -478,7 +685,7 @@ function checkText(text) {
         if (!part || typeof part !== 'object') {
             return;
         }
-        if ((part.k === 'call' || part.k === 'attr') && NOT_IN_LEAN[part.name] && (part.k === 'call' || part.name === 'siblings')) {
+        if (part.k === 'call' && REPLACED[part.name]) {
             found[part.name] = true;
         }
         Object.keys(part).forEach(function (key) {
@@ -494,10 +701,11 @@ function checkText(text) {
             messages: [{severity: 'error', message: err.message || String(err)}]
         };
     }
-    if (parsed.defines.length) {
-        found.define = true;
+    try {
+        walk(expandDefines(parsed));
+    } catch (err) {
+        return {ok: false, messages: [{severity: 'error', message: err.message || String(err)}]};
     }
-    walk(parsed.constraints);
     return {
         ok: !Object.keys(found).length,
         messages: Object.keys(found).map(function (name) {
@@ -515,7 +723,9 @@ var api = {
     writeStored: writeStored,
     parseText: parseText,
     checkText: checkText,
-    NOT_IN_LEAN: NOT_IN_LEAN,
+    expandDefines: expandDefines,
+    REPLACED: REPLACED,
+    BUILT_IN: BUILT_IN,
     notInLean: notInLean
 };
 

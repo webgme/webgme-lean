@@ -487,16 +487,39 @@ define([
     CheckWithLean.prototype.main = function (callback) {
         var self = this;
         var commitHash = self.getCurrentConfig().commitHash;
-        if (!commitHash || commitHash === self.commitHash) {
-            self._check(callback);
-            return;
-        }
-        self._loadCommit(commitHash, function (err) {
-            if (err) {
-                callback(err, self.result);
+        // The project's kind picks the folder of theories for its language (theories.forText). Without one, the common folder.
+        function withKind(next) {
+            var asked;
+            try {
+                asked = self.project && typeof self.project.getProjectInfo === 'function' && self.project.getProjectInfo();
+            } catch (err) {
+                asked = null;
+            }
+            if (!asked || typeof asked.then !== 'function') {
+                next();
                 return;
             }
-            self._check(callback);
+            asked.then(function (info) {
+                self.projectKind = info && info.info && info.info.kind || '';
+            }, function () {
+                self.projectKind = '';
+            }).then(function () {
+                // Out of the promise, so that an error in the check is not taken for a rejection.
+                setTimeout(next, 0);
+            });
+        }
+        withKind(function () {
+            if (!commitHash || commitHash === self.commitHash) {
+                self._check(callback);
+                return;
+            }
+            self._loadCommit(commitHash, function (err) {
+                if (err) {
+                    callback(err, self.result);
+                    return;
+                }
+                self._check(callback);
+            });
         });
     };
 
@@ -588,7 +611,7 @@ define([
                     rootId: rootPath,
                     nodes: described,
                     text: text,
-                    theories: theories.forText(text),
+                    theories: theories.forText(text, self.projectKind),
                     constraintsOnly: !!config.constraintsOnly,
                     types: indexTypes(dsl.typeDefinitions)
                 };

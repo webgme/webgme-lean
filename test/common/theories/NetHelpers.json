@@ -1,0 +1,8 @@
+{
+  "about": "Functions for rules about nets, written in Lean.",
+  "functions": {
+    "named": {"args": ["State"], "returns": "Prop", "about": "the state has a name"},
+    "fedAtMost": {"args": ["model", "State", "Nat"], "returns": "Prop", "descendants": ["Flow"],
+      "about": "at most n flows end at the state"}
+  }
+}

@@ -41,3 +41,35 @@ constraint NoDuplicateTransitions [warning]
 forall t1 in Transition:
   forall t2 in Transition where t1->src == t2->src and t1->dst == t2->dst and t1.event == t2.event:
     t1 == t2
+
+// The forms below read connections and collections (docs/constraint-tutorial.md).
+define entered(s) = !isEmpty(pointingTo(s, Transition, "dst"))
+define initial(s) = exists i in InitState: i == s
+
+constraint StatesEnteredAgain [error]
+// StatesEntered, with its two parts named.
+forall s in State:
+  entered(s) or initial(s)
+
+constraint AllReachable [error]
+// Every state can be reached from the initial one, over as many transitions as it takes.
+forall s in State:
+  exists i in InitState: i == s or reachableStd(i, s, Transition, directed)
+
+constraint OneChart [warning]
+// No state stands apart: any two are joined by transitions, read in either direction.
+forall a in State:
+  forall b in State: a == b or reachableStd(a, b, Transition, undirected)
+
+constraint NoDeadEnd [warning]
+// Every state but an end state has a transition that leaves it.
+forall s in State where not (exists e in EndState: e == s):
+  any(t in pointingTo(s, Transition, "src"), t->dst != null)
+
+constraint LeadsSomewhere [warning]
+forall s in State where not (exists e in EndState: e == s):
+  exists o in State: connectedStd(s, o, Transition, directed)
+
+constraint NamesDifferFromSiblings [error]
+forall s in State:
+  all(o in s.siblings, o.name != s.name)

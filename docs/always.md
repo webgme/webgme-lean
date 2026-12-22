@@ -43,6 +43,10 @@ with a message, which also lists the quantities that the theory knows. A set can
 Two files in the folder `theories` of the app, or in the folder named by `WEBGME_LEAN_THEORIES`. The smallest one is
 `test/common/theories/Leaks`: tanks that only leak, so that the water never rises.
 
+The folder can have one folder per kind of project, named after WebGME's project kind (usually the seed the project was made from), such
+as `theories/ModelicaLean/PassiveCircuits.json`. A theory there is found first for projects of that kind, so theories of different
+languages can share a name. A theory directly in `theories/` is for every kind.
+
 `Leaks.json` says what the rule writer sees and which names the Lean file uses:
 
 | Entry | Meaning |
@@ -76,6 +80,57 @@ heat). From the two equations of a connection alone, equal potentials and flows 
 the whole model and that the wiring neither creates nor loses power. A theory uses it with its own connectors. `settle` carries numbers
 along the wires: from where some parts start, it computes where everything joined to them starts.
 `group` finds the parts that can exchange energy with a given one, so that a limit does not count what the others hold.
+
+## Functions for rules
+
+A theory can also give rules functions written in Lean, with or without laws. `test/common/theories/NetHelpers` gives two:
+
+```json
+{
+  "about": "Functions for rules about nets, written in Lean.",
+  "functions": {
+    "named": {"args": ["State"], "returns": "Prop"},
+    "fedAtMost": {"args": ["model", "State", "Nat"], "returns": "Prop", "descendants": ["Flow"]}
+  }
+}
+```
+
+```lean
+namespace NetHelpers
+
+def named (s : State) : Prop := s.name ≠ ""
+instance (s : State) : Decidable (named s) := by unfold named; infer_instance
+
+def fedAtMost (checked : Net) [_Descendants Net Flow] (s : State) (n : Nat) : Prop :=
+  ((_Descendants.descendants checked : List Flow).filter fun f => f._pointers.lookup "dst" == some s._id).length ≤ n
+instance (checked : Net) [_Descendants Net Flow] (s : State) (n : Nat) : Decidable (fedAtMost checked s n) := by
+  unfold fedAtMost; infer_instance
+
+end NetHelpers
+```
+
+A rule then says `uses NetHelpers` and calls `named(s)` or `fedAtMost(s, 1)`.
+
+| Entry | Meaning |
+| --- | --- |
+| `args` | one per argument: a concept (an element of it, or of a kind of it), `Nat`, `Int`, `String`, `Bool`, `Float`, `List <Concept>`, or `model` for the checked element, which the rule does not write |
+| `returns` | `Prop` (the default), `Bool`, or a value type that rules can compare |
+| `descendants` | concepts the function reads with `_Descendants`, so that the check provides them |
+| `lean` | the name in the Lean file, when it differs |
+| `scope` | optional here: a theory with only functions may be used with any scope |
+
+A function that returns `Prop` needs a `Decidable` instance, as above: Lean settles the rule by deciding it. The check refuses a call with
+the wrong number of arguments or an element of the wrong concept, before Lean runs.
+
+### What a proof may rest on
+
+After each rule, the check asks Lean what its proof rests on (`#print axioms`). A proof that rests on anything beyond Lean's own axioms
+(`propext`, `Classical.choice`, `Quot.sound`) gets no verdict, and the record names what it rests on. That stops a function whose
+`Decidable` instance says "yes" with `sorry`, or with an `axiom` of its own, from making a rule hold: see
+`test/common/theories/Trusting`. The same is checked for the proofs that a broken rule is broken.
+
+This check is about soundness, not safety: Lean runs the code of a theory while it reads it. That is why only the server's administrator
+adds theories.
 
 ## What has to be trusted
 

@@ -17,8 +17,12 @@
         return [process.env.WEBGME_LEAN_THEORIES, path.join(process.cwd(), 'theories')].filter(Boolean);
     }
 
-    /** The theories that the text names with `uses`, by name. One that does not exist is left out. */
-    function forText(text) {
+    /**
+     * The theories that the text names with `uses`, by name. One that does not exist is left out. With the kind of the project
+     * (WebGME's project kind, usually the name of its seed), the folder of that name is searched first: `theories/<kind>/<Name>`.
+     * Theories of different languages can then share a name.
+     */
+    function forText(text, kind) {
         var found = {};
         var names = [];
         try {
@@ -26,8 +30,15 @@
         } catch (err) {
             return found;       // Not valid text; the check itself says why.
         }
+        var places = [];
+        folders().forEach(function (folder) {
+            if (typeof kind === 'string' && /^[A-Za-z][\w.-]*$/.test(kind)) {
+                places.push(path.join(folder, kind));
+            }
+        });
+        places = places.concat(folders());
         names.filter(function (name) { return /^[A-Za-z]\w*$/.test(name); }).forEach(function (name) {
-            folders().some(function (folder) {
+            places.some(function (folder) {
                 var file = path.join(folder, name);
                 if (!fs.existsSync(file + '.json') || !fs.existsSync(file + '.lean')) {
                     return false;

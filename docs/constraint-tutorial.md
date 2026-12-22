@@ -11,10 +11,13 @@ Every rule here is about **SignalFlowSystem**, a sample that comes with WebGME, 
 5. [Reading an element](#reading-an-element)
 6. [Combining conditions](#combining-conditions)
 7. [Counting and uniqueness](#counting-and-uniqueness)
-8. [Following connections](#following-connections)
-9. [Common patterns](#common-patterns)
-10. [When a rule does not work](#when-a-rule-does-not-work)
-11. [Reference](#reference)
+8. [Any collection: all, any, pointingTo, siblings](#any-collection-all-any-pointingto-siblings)
+9. [Following connections](#following-connections)
+10. [Giving a part of a rule a name](#giving-a-part-of-a-rule-a-name)
+11. [Functions written in Lean](#functions-written-in-lean)
+12. [Common patterns](#common-patterns)
+13. [When a rule does not work](#when-a-rule-does-not-work)
+14. [Reference](#reference)
 
 ## The sample
 
@@ -119,7 +122,8 @@ When a `forall` is broken, the check names the elements for which it fails. For 
 | `x->dst` | the element a pointer leads to |
 | `x[set]` | the members of a set |
 | `x.parent` | the element that `x` is in |
-| `x.children` | the elements in `x`, for `count` and `isEmpty` |
+| `x.children` | the elements in `x` |
+| `x.siblings` | the other elements in the parent of `x` |
 
 Three signs are needed because an attribute, a pointer and a set may have the same name.
 
@@ -192,6 +196,43 @@ unique(descendants(Port), name)
 
 `unique(T, attribute)` works for text, whole numbers and true/false.
 
+## Any collection: all, any, pointingTo, siblings
+
+`forall` and `exists` range over the elements of a concept. `all` and `any` range over any collection:
+
+| Form | Is true when |
+| --- | --- |
+| `all(x in C, rule)` | `rule` is true for every `x` in `C`, also when there is none |
+| `any(x in C, rule)` | it is true for at least one |
+
+`C` can be a concept, `descendants(...)`, a set `y[set]`, `y.children`, `y.siblings` or `pointingTo(y, T, "pointer")`, the elements of
+concept `T` whose pointer leads to `y`. Children and siblings can be of any concept, so only what every element has can be read from
+them, such as `name`.
+
+```constraints
+constraint OneSignalEach [error]
+// No input gets more than one signal.
+// Result: Broken at 1 element
+forall i in descendants(Input): count(pointingTo(i, Flow, "dst")) <= 1
+
+constraint OutputsUsed [warning]
+// Every output sends a signal somewhere.
+// Result: Holds
+forall o in descendants(Output): any(f in pointingTo(o, Flow, "src"), f->dst != null)
+
+constraint PartsNamed [error]
+// Result: Holds
+forall b in descendants(Compound): all(c in b.children, c.name != "")
+
+constraint PortNamesUniqueInBlock [error]
+// Two ports of one block never share a name, unlike PortNamesUnique, which compares all ports.
+// Result: Holds
+forall p in descendants(Port): all(q in p.siblings, q.name != p.name)
+```
+
+`x.siblings` is empty for the chosen element itself: the check does not read what is around it. As with `forall` inside `forall`, a broken
+`all` names the inner element, the one for which the rule fails.
+
 ## Following connections
 
 `supported(x, Connection, End)` follows connections from `x`, from their `src` to their `dst`, until they reach an `End`. It is true when
@@ -212,6 +253,82 @@ forall o in descendants(Output): supported(o, Flow, Input)
 
 The check names the element where a way breaks off, not every element before it.
 
+Three more forms read connections. Each says whether a connection is read only from its `src` to its `dst`, or in both directions:
+WebGME stores both kinds with the same two pointers, so the rule has to say which it means. `Std` in the name says that they read the
+standard pointers `src` and `dst`.
+
+| Form | Is true when |
+| --- | --- |
+| `connectedStd(a, b, Connection, directed)` | a `Connection` runs from `a` to `b` |
+| `connectedStd(a, b, Connection, undirected)` | a `Connection` runs between `a` and `b`, in either direction |
+| `reachableStd(a, b, Connection, directed)` | a chain of one or more `Connection`s leads from `a` to `b`, each from its `src` to its `dst` |
+| `reachableStd(a, b, Connection, undirected)` | the same, with each connection read in either direction |
+| `reachableBy(a, b, "pointer")` | following the pointer one or more times leads from `a` to `b` |
+
+```constraints
+constraint OutputsWired [error]
+// Every output is wired straight to an input.
+// Result: Broken at 3 elements
+forall o in descendants(Output): exists i in descendants(Input): connectedStd(o, i, Flow, directed)
+
+constraint PortsJoined [warning]
+// Every port is wired to some other port, in either direction.
+// Result: Broken at 1 element
+forall p in descendants(Port): exists q in descendants(Port): connectedStd(p, q, Flow, undirected)
+
+constraint InputsReached [error]
+// Every input is reached from some output, over as many flows as it takes.
+// Result: Broken at 1 element
+forall i in descendants(Input): exists o in descendants(Output): reachableStd(o, i, Flow, directed)
+
+constraint NoFeedback [warning]
+// No signal comes back to the port it left.
+// Result: Holds
+forall p in descendants(Port): not reachableStd(p, p, Flow, directed)
+```
+
+A chain has at least one step, so `reachableStd(p, p, ...)` asks whether `p` lies on a circle. Write `a == b or reachableStd(a, b, ...)`
+to count `a` itself. `reachableBy` is for languages where an element names the next one, such as a list of steps:
+
+```
+forall s in descendants(Step): s.name == "Start" or (exists t in descendants(Step): t.name == "Start" and reachableBy(t, s, "next"))
+```
+
+The forms `reachableVia(...)` and `connected(...)` of earlier versions are replaced by these. The check says so when it meets them.
+
+## Giving a part of a rule a name
+
+`define` gives a part of a rule a name, so that several rules can use it and read more easily. It is written once, above or between
+the rules, and used like a function:
+
+```constraints
+define fed(i) = exists f in descendants(Flow): f->dst == i
+define display(i) = exists b in Compound: b.name == "FFT Display" and i.parent == b
+
+constraint FedOrDisplayAgain [error]
+// The same as FedOrDisplay below, with its two parts named.
+// Result: Broken at 1 element
+forall i in descendants(Input): fed(i) or display(i)
+```
+
+The check puts the definition in place of each call, so Lean proves the rule as if it were written out. A definition may use other
+definitions, but not itself. The names of the language, such as `count`, cannot be defined again.
+
+## Functions written in Lean
+
+Some conditions are easier to write in Lean than in this language. An administrator of the server can put such functions in a
+*theory*, and a set names the theory with `uses`:
+
+```
+uses NetHelpers
+
+constraint Fed [error]
+forall s in descendants(State): fedAtMost(s, 1)
+```
+
+Rules then call the functions by name, like those of the language. How to write a theory, and what the check does to make sure that
+its proofs rest on nothing that Lean takes on trust, is in [always.md](always.md#functions-for-rules).
+
 ## Common patterns
 
 | You want | Write |
@@ -220,6 +337,9 @@ The check names the element where a way breaks off, not every element before it.
 | A pointer is set | `forall f in descendants(Flow): f->dst != null` |
 | Everything is covered by something | `forall i in descendants(Input): exists f in descendants(Flow): f->dst == i` |
 | Nothing leads to it | `forall i in descendants(Input): not (exists f in descendants(Flow): f->dst == i)` |
+| Nothing leads to it, shorter | `forall i in descendants(Input): isEmpty(pointingTo(i, Flow, "dst"))` |
+| A way leads from one to the other | `forall i in descendants(Input): exists o in descendants(Output): reachableStd(o, i, Flow, directed)` |
+| Something holds for every child | `forall b in descendants(Compound): all(c in b.children, c.name != "")` |
 | Exactly one | `one c in Compound: c.name == "Mixer"` |
 | No value twice | `unique(Processing, name)` |
 | No value twice, but only among some | `forall a in T where ...: forall b in T where ...: a.name == b.name implies a == b` |
@@ -238,14 +358,16 @@ Rules about what happens **over time** have a form of their own, see [always.md]
 
 **Try every new rule on a model that should break it.** Lean proves what the rule says, not that it says what you meant.
 
-These forms are part of the language but not of the Lean check yet: `define`, `pointingTo`, `reachableVia`, `reachableBy`, `connected`,
-`all`, `any` and `.siblings`. A rule that uses one is reported as not valid. `exists` often does the same: instead of
-`!isEmpty(pointingTo(i, Flow, "dst"))` write `exists f in descendants(Flow): f->dst == i`.
+Rules that read `.siblings`, `.children` inside `all` or `any`, or `reachableBy` need the whole model: they do not work with
+"Constraints only".
 
 ## Reference
 
 ```
 constraintset <Name> for <Concept>
+uses <Theory>                                  // optional: functions written in Lean
+
+define <name>(<parameter>, ...) = <part of a rule>   // optional, any number
 
 constraint <Name> [error | warning | info]
 // What the rule is for
@@ -256,11 +378,17 @@ constraint <Name> [error | warning | info]
 | --- | --- |
 | `forall`, `exists`, `one` `x in <elements> [where <condition>]: <rule>` | every, some, exactly one |
 | `T`, `descendants(T)`, `descendants(T, x)` | elements of concept `T`: direct children of the scope, at any depth, below `x` |
-| `x.attribute`, `x->pointer`, `x[set]`, `x.parent`, `x.children` | reading an element |
+| `x.attribute`, `x->pointer`, `x[set]`, `x.parent`, `x.children`, `x.siblings` | reading an element |
+| `all(x in <collection>, <rule>)`, `any(x in <collection>, <rule>)` | every, some, over any collection |
+| `pointingTo(x, T, "pointer")` | the elements of `T` whose pointer leads to `x` |
 | `and`, `or`, `not`, `!`, `implies` | combining |
-| `==`, `!=`, `<`, `<=`, `>`, `>=`, `x in x2[set]` | comparing |
+| `==`, `!=`, `<`, `<=`, `>`, `>=`, `x in x2[set]`, `x in x2.children`, `x in x2.siblings` | comparing |
 | `count(...)`, `isEmpty(...)`, `unique(<elements>, attribute)` | about a group of elements |
 | `supported(x, Connection, End[, Reference->pointer])` | every way from `x` ends in an `End` |
+| `connectedStd(a, b, Connection, directed \| undirected)` | a connection runs from `a` to `b`, or between them |
+| `reachableStd(a, b, Connection, directed \| undirected)` | a chain of connections leads from `a` to `b` |
+| `reachableBy(a, b, "pointer")` | following the pointer leads from `a` to `b` |
+| `<name>(...)` | a `define`, or a function of a theory |
 | `true`, `false`, `null`, `"text"`, `42`, `3.14` | values |
 
 Names with spaces or dots are written `«like this»`, see [naming.md](naming.md). How each form becomes Lean is in

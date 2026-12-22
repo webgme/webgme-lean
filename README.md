@@ -109,16 +109,23 @@ forall i in descendants(Input): exists f in descendants(Flow): f->dst == i
 | `forall x in T where c: r`, `exists x in T: r`, `one x in T: r` | For every, at least one, exactly one |
 | `T`, `descendants(T)`, `descendants(T, x)` | The elements of concept `T` directly in the scope, at any depth, or below `x` |
 | `x.attr`, `x->pointer`, `x[set]` | Attribute, pointer target, members of a set |
-| `x.children`, `x.parent` | Containment |
+| `x.children`, `x.parent`, `x.siblings` | Containment |
+| `all(x in C, r)`, `any(x in C, r)` | For every, at least one, over any collection: a set, children, siblings, `pointingTo(...)` |
+| `pointingTo(x, T, "p")` | The elements of concept `T` whose pointer `p` leads to `x` |
 | `and`, `or`, `not`, `implies`, `==`, `!=`, `<`, `<=`, `>`, `>=` | The usual operators |
 | `count(...)`, `isEmpty(...)`, `unique(T, attr)` | Number of elements, none, no value twice |
 | `supported(x, Connection, End)` | Every chain of connections from `x` leads to an `End`, without circles |
+| `connectedStd(a, b, C, directed \| undirected)` | A connection `C` runs from `a` to `b`, or between them |
+| `reachableStd(a, b, C, directed \| undirected)` | A chain of connections `C` leads from `a` to `b`, read from `src` to `dst` or either way |
+| `reachableBy(a, b, "p")` | Following pointer `p` leads from `a` to `b` |
+| `define name(x) = ...` | A part of a rule with a name, used like a function |
+| `uses Theory`, then `f(x)` | Functions written in Lean by the server's administrator ([always.md](docs/always.md#functions-for-rules)) |
 
 Names with spaces or dots, and names that several concepts share, are written in `«…»`, such as `c.«Status Summary»`
 ([naming](docs/naming.md)). The [tutorial](docs/constraint-tutorial.md) explains each form with rules you can try.
 
-The language also has `define`, `pointingTo`, `reachableVia`, `reachableBy`, `connected`, `all` and `any`. **The Lean check does not
-accept these yet**: a rule that uses one is reported as not valid.
+`reachableVia` and `connected` of earlier versions are replaced by `reachableStd` and `connectedStd`, which say whether a connection is
+read in one direction or in both.
 
 The rules are stored in the project, as the registry item `constraints` of its root, so they are versioned with the model.
 
