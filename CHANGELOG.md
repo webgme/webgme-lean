@@ -18,6 +18,8 @@ First release, to become 0.1.0.
 - For rules of four common shapes, a proved statement of what the rule means in every model.
 - `isSet(x->p)`: the pointer is set, to a target or to null. WebGME tells a null pointer from an unset one; the Lean model now
   records both (`_nullPointers`). `x->p == null` keeps its meaning, "has no target", for both.
+- `WebGMELean.Rules`: the rule language as data and what a rule means (`Holds`) over a raw model in WebGME's terms, the
+  reference that generated rules are to be proved against (research/translation-check/plan.md).
 - `_ptr_faithful_N`: on every run, Lean proves that each typed pointer field agrees with the pointer recorded in `_pointers`. A
   failed self-check of the generator is now a tool error with no verdict.
 - The *ConstraintManager* tab for writing and checking rules, and the CheckWithLean plugin for scripts.

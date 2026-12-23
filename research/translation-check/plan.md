@@ -108,9 +108,31 @@ slow.
 | 3 | `reachableStd`, `reachableBy`, `connectedStd` (by `Reach.Path`); with these and `supported … where`, discrete runs are covered |
 | not planned | theory functions and continuous `always` (they rest on theory files, which stay trusted); these report "translation not checked" |
 
-Numbers must be decided in wave 1, though comparisons come in wave 2: typed attributes are Floats
-compared through `WebGMELean.exact`. The raw table and `Holds` read numbers the same way, or `==` and
-`<=` will disagree in odd places.
+**Done, wave 1 (2026-12-23).** `lean/WebGMELean/Rules.lean`; worked examples in
+`test/common/lean/RulesExamples.lean`, compiled by `test/common/rules.spec.js` (18 theorems, standard
+axioms only). Decisions taken there:
+
+- **Raw model.** `Model := Query → Val` with `chain n` (concept, then bases; empty = outside the checked
+  part), `kids n`, `attr n a`, `ptr n p`, keyed by WebGME's names. Node ids are the numbers the generated
+  model already gives paths, so Task 3 needs no second numbering.
+- **Metamodel facts** sit apart, in `Meta`: `isA` (bases and mixins, as META rules read it), `targets`
+  of a pointer, and the `default` of an attribute.
+- **Collections** use the base chain only (not mixins), as the generator's `isSubtype` does.
+- **Pointers.** `noTarget` (`x->p == null`) and `isSet` ask the raw pointer state; reading through a
+  pointer gives a value only for a target in the checked part and of an allowed type, else none.
+- **Numbers** are read as WebGME's floats, the same `Float` the typed model holds, so `==` needs no
+  conversion; an integer and a float compare by the integer's `Float`. (Lean 4.37 decides `Float`
+  equality in the kernel.)
+- **Variables** are de Bruijn indices, the scope last: `Holds d raw [checked._id] X_rule` as specified.
+- **`supported`**, with or without a reference (`R->p`, as both case studies use), builds an `Argument` over node ids; the generated one numbers nodes first. Task 2
+  needs one lemma: `Supported` is unchanged by a one-to-one renumbering (`_number_faithful` gives
+  one-to-one).
+- `all_where` / `any_where`: `where` is a filter, which is how the generated Lean writes it.
+
+**Known gap for Task 2.** A pointer that holds ids (it can lead back to its owner) keeps a target outside
+the checked part in the generated model, while `Holds` reads no value there. They differ only when two
+such pointers with different outside targets are compared with each other; such a rule reports
+"translation not checked" until the generator or `Holds` changes.
 
 ## Task 2. Prove each generated rule
 
