@@ -704,6 +704,7 @@ var require_leanFix = __commonJS({
               fields.push(`  _containment : List ${techType("NodeId")}`);
               fields.push(`  _parent : Option ${techType("NodeId")}`);
               fields.push(`  _pointers : List (String \xD7 ${techType("NodeId")})`);
+              fields.push("  _nullPointers : List String := []");
             }
             for (const attribute of concept.attributes) {
               fields.push(`  ${attribute.name} : ${attribute.type}`);
@@ -1344,13 +1345,14 @@ var require_constraintCheck = __commonJS({
       }
       return { name, severity, body: this.parseExpr() };
     };
+    var TEMPORAL = { always: true, never: true, eventually: true };
     Parser2.prototype.parseExpr = function() {
       if (this.at("forall") || this.at("exists") || this.atOne()) {
         return this.parseQuantifier();
       }
-      if (this.at("ident") && this.peek().v === "always" && ["ident", "(", "num"].indexOf(this.tokens[this.pos + 1].k) !== -1) {
-        this.next();
-        return { k: "always", body: this.parseImplies() };
+      if (this.at("ident") && TEMPORAL[this.peek().v] && ["ident", "(", "num", "not", "!", "str", "true", "false"].indexOf(this.tokens[this.pos + 1].k) !== -1) {
+        var word = this.next().v;
+        return { k: "always", word, body: this.parseImplies() };
       }
       return this.parseImplies();
     };
@@ -1538,6 +1540,8 @@ var require_constraintCheck = __commonJS({
       parent: true,
       siblings: true,
       always: true,
+      never: true,
+      eventually: true,
       one: true
     };
     function copyExpr(expr, rename) {

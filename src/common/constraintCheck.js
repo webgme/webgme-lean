@@ -497,7 +497,7 @@ function parseText(text) {
 var BUILT_IN = {
     count: true, sum: true, isEmpty: true, unique: true, descendants: true, supported: true, pointingTo: true,
     reachableStd: true, reachableBy: true, connectedStd: true, all: true, any: true, children: true, parent: true,
-    siblings: true, always: true, never: true, eventually: true, one: true
+    siblings: true, always: true, never: true, eventually: true, one: true, isSet: true
 };
 
 // Copies an expression; `rename` maps variable names to others.

@@ -150,7 +150,9 @@ constraint NoEmptyBlocks [error]
 forall b in Processing: !isEmpty(b.children)
 ```
 
-**`x->p != null`** asks whether the pointer is set, even if its target is outside the chosen block. Reading on, as in `f->src.name`,
+**`x->p != null`** asks whether the pointer has a target, even if the target is outside the chosen block. WebGME also lets a pointer
+be set to null: set, but with no target. `== null` is true for a null pointer and for an unset one alike; to tell them apart, write
+`isSet(x->p)`, which is true for a target and for null, and false only when the pointer is unset. Reading on, as in `f->src.name`,
 sees only targets inside it. If there is none, `==` is false and `!=` is true, and `<` is refused.
 
 Reading on works when the pointer leads to one concept. If it can lead to several, the check says so. Compare the target with an
@@ -334,7 +336,8 @@ its proofs rest on nothing that Lean takes on trust, is in [always.md](always.md
 | You want | Write |
 | --- | --- |
 | Something is filled in | `forall p in descendants(Parameter): p.DataType != ""` |
-| A pointer is set | `forall f in descendants(Flow): f->dst != null` |
+| A pointer has a target | `forall f in descendants(Flow): f->dst != null` |
+| A pointer was set, maybe to null | `forall f in descendants(Flow): isSet(f->dst)` |
 | Everything is covered by something | `forall i in descendants(Input): exists f in descendants(Flow): f->dst == i` |
 | Nothing leads to it | `forall i in descendants(Input): not (exists f in descendants(Flow): f->dst == i)` |
 | Nothing leads to it, shorter | `forall i in descendants(Input): isEmpty(pointingTo(i, Flow, "dst"))` |
@@ -402,6 +405,7 @@ constraint <Name> [error | warning | info]
 | `and`, `or`, `not`, `!`, `implies` | combining |
 | `==`, `!=`, `<`, `<=`, `>`, `>=`, `x in x2[set]`, `x in x2.children`, `x in x2.siblings` | comparing |
 | `count(...)`, `isEmpty(...)`, `unique(<elements>, attribute)` | about a group of elements |
+| `isSet(x->p)` | the pointer is set, to a target or to null |
 | `supported(x, Connection, End[, Reference->pointer])` | every way from `x` ends in an `End` |
 | `connectedStd(a, b, Connection, directed \| undirected)` | a connection runs from `a` to `b`, or between them |
 | `reachableStd(a, b, Connection, directed \| undirected)` | a chain of connections leads from `a` to `b` |

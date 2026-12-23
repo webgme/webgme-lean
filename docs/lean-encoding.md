@@ -20,9 +20,13 @@ A node's `_id` is its WebGME path, written as a number: the characters of the pa
 
 Every pointer field is `Option` of the pointer's meta target. `Coe` lets a descendant be stored in the target type, and the target's fields come along. A pointer that would make a structure contain itself, including a pointer from a concept back to itself, holds an `_NodeId` instead of a value. A pointer with several target types is an inductive with one constructor per target.
 
-A field holds `some target` only when the target is inside the checked model: a value can only be embedded if it is defined in the file. It is `none` when the pointer is unset, when its target lies outside the model (in BlueROV, a GSN `ModelRef` points into the system models), and when the target's type is not one the META allows (WebGME's core lets a script set such a pointer). A pointer that holds an `_NodeId` keeps the id wherever the target is.
+WebGME has three pointer states: a target, **null** (the pointer is set but has no target; `getPointerPath` gives `null`) and **unset** (`undefined`). Null comes from setting a pointer to null, and from an instance overriding an inherited target. Deleting a target can leave null too: after `core.deleteNode` removes the ground of the Cauer filter, two connections read `dst` null (in a small unsaved test, deleting a target unset the pointer instead).
 
-`_pointers : List (String × _NodeId)` on `FCO` records every pointer the node has set, by name and target id, wherever the target is.
+A field holds `some target` only when the target is inside the checked model: a value can only be embedded if it is defined in the file. It is `none` when the pointer is unset or null, when its target lies outside the model (in BlueROV, a GSN `ModelRef` points into the system models), and when the target's type is not one the META allows (WebGME's core lets a script set such a pointer). A pointer that holds an `_NodeId` keeps the id wherever the target is.
+
+`_pointers : List (String × _NodeId)` on `FCO` records every pointer the node has with a target, by name and target id, wherever the target is. `_nullPointers : List String` records the names of the pointers set to null. An unset pointer is in neither.
+
+- **Checked on every run.** Each pointer is written twice, as the typed field and in `_pointers`. The `_ptr_faithful_N` theorems, in blocks of 64 nodes, prove that the two agree: the field is `some t` exactly when `_pointers` has a target `t` that is in the checked model and of a type the META allows, and `none` otherwise. A pointer that holds an `_NodeId` must equal its `_pointers` entry. If Lean refuses one of these theorems, the generator made a mistake; the run reports a tool error and gives no verdict.
 
 - **No required pointers.** WebGME has no pointer that must be set. A pointer's min and max come from the code it shares
   with sets and are never checked, and models leave such pointers unset (289 of 389 `ModelRef` nodes in BlueROV's
@@ -39,7 +43,8 @@ A field holds `some target` only when the target is inside the checked model: a 
 
   A set member of a type the set may not hold is not handled yet: the model does not compile, and every rule has no verdict.
 
-- **`x->p != null`** in a constraint asks whether the pointer is set at all, so it is also read from `_pointers`. Through a second pointer (`x->p->q != null`), only targets inside the model are known, so the `Option` itself is tested.
+- **`x->p != null`** in a constraint asks whether the pointer has a target, wherever the target is, so it is read from `_pointers`. A null pointer and an unset one both have no target, so `== null` is true for both. Through a second pointer (`x->p->q != null`), only targets inside the model are known, so the `Option` itself is tested.
+- **`isSet(x->p)`** asks whether the pointer is set, to a target or to null; only an unset pointer is not. It reads `_pointers` and `_nullPointers`; through a second pointer (`isSet(x->p->q)`), only a target inside the model can be asked.
 
 Reading through a pointer, `x->p.attr`, maps over the `Option` (`x.p.map fun _t => _t.attr`). A comparison with a plain value wraps that value in `some`, so `x->p.attr == "T"` is false when the target is unset or outside the model, and `!=` is true. Ordering (`<`, `<=`) through a pointer is refused. So is reading through a pointer that has
 several target types or holds an `_NodeId`, because there is no value of one concept to read from.

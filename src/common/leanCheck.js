@@ -1078,6 +1078,9 @@
             if (expr.name === 'supported') {
                 return '(decide ' + supportedProp(expr, env, types, scopeType) + ')';
             }
+            if (expr.name === 'isSet') {
+                return isSetTerm(expr, env, types, scopeType);
+            }
             args = expr.args.map(function (arg) {
                 return translateExpr(arg, env, types, scopeType);
             });
@@ -1511,6 +1514,26 @@
         return expr.op === '!=' ? isSet : '!' + isSet;
     }
 
+    // `isSet(x->p)`: the pointer is set, to a target or to null. Only an unset pointer is not.
+    function isSetTerm(expr, env, types, scopeType) {
+        var arg = expr.args[0];
+        var owner;
+        var test;
+        if (expr.args.length !== 1 || !arg || arg.k !== 'ptr') {
+            throw new Error('isSet takes one pointer, as in isSet(x->p).');
+        }
+        translateExpr(arg, env, types, scopeType);
+        test = function (node) {
+            return '(' + node + '._pointers.any (fun p => p.1 == ' + leanString(arg.name) + ') || ' +
+                node + '._nullPointers.contains ' + leanString(arg.name) + ')';
+        };
+        owner = translateExpr(arg.expr, env, types, scopeType);
+        if (optionValued(arg.expr)) {
+            return '((' + owner + ').any fun _n => ' + test('_n') + ')';
+        }
+        return test('(' + owner + ')');
+    }
+
     function translateQuant(expr, env, types, scopeType) {
         if (expr.q === 'one') {
             return '(decide ' + translateQuantProp(expr, env, types, scopeType) + ')';
@@ -1662,13 +1685,21 @@
         lines.push('  _containment := ' + listTerm(childIds.map(function (childId) {
             return idTerm(childId);
         })));
-        // Every pointer the node has set, wherever its target is. "Required" and `!= null` read this.
+        // Every pointer the node has with a target, wherever the target is. `!= null` reads this.
         lines.push('  _pointers := [' + Object.keys(node.pointers || {}).sort().filter(function (name) {
             return !!node.pointers[name];
         }).map(function (name) {
             var targetId = node.pointers[name];
             return '(' + leanString(name) + ', ' + idTerm(targetId) + ')';
         }).join(', ') + ']');
+        // WebGME tells a pointer set to null (getPointerPath gives null) from an unset one (undefined).
+        // `isSet` reads this; `== null` does not, so null and unset both have no target.
+        var nullNames = Object.keys(node.pointers || {}).sort().filter(function (name) {
+            return node.pointers[name] === null;
+        });
+        if (nullNames.length) {
+            lines.push('  _nullPointers := [' + nullNames.map(leanString).join(', ') + ']');
+        }
         inherited(types, node.metaType, 'attributes').forEach(function (attribute) {
             if (attribute.name === 'name') {
                 return;
@@ -1790,7 +1821,7 @@
     var OFFENDING_SHOWN = 10;
 
     function generatorCheck(name) {
-        return GENERATOR_CHECKS[String(name).replace(/^(_kids_faithful|_number_faithful)_\d+$/, '$1')] || null;
+        return GENERATOR_CHECKS[String(name).replace(/^(_kids_faithful|_number_faithful|_ptr_faithful)_\d+$/, '$1')] || null;
     }
 
     // Every lookup is a search tree that is data. A nested `if` would do the same, but the kernel copies all of it for
@@ -1850,6 +1881,62 @@
             return [idKey(node), nodeTerm(node, rootId) + '.toFCO'];
         })) + 'def resolve (id : _NodeId) : Option _Type :=\n' +
             '  ((_byId.find id.key).filter fun e => e._id == id).map fun e => e._type';
+    }
+
+    // Each pointer is written twice: as a typed field and in `_pointers`. `_ptr_faithful_N` proves the two
+    // agree for every node: the field has the target exactly when `_pointers` has one that is in the
+    // checked model and of a type the META allows; otherwise (unset, null, outside, wrong type) none.
+    // A pointer that holds ids keeps any target, so its field is the `_pointers` entry itself.
+    function emitPointerChecks(ordered, types, rootId) {
+        var groups = {};
+        var keys = [];
+        var chunks = [];
+        var counter = 0;
+        ordered.forEach(function (node) {
+            inherited(types, node.metaType, 'pointers').forEach(function (pointer) {
+                var owner = declaringType(types, node.metaType, 'pointers', pointer.name);
+                var key = owner + '\u0000' + pointer.name;
+                if (!groups[key]) {
+                    groups[key] = {owner: owner, pointer: pointer, nodes: [],
+                        ids: holdsIds(types, owner, pointer.targetTypes)};
+                    keys.push(key);
+                }
+                groups[key].nodes.push(node);
+            });
+        });
+        if (!keys.length) {
+            return '';
+        }
+        chunks.push('def _ptrExpect (n : FCO) (p : String) (ok : _Type → Bool) : Option _NodeId :=');
+        chunks.push('  match n._pointers.lookup p with');
+        chunks.push('  | some i => match resolve i with');
+        chunks.push('    | some t => if ok t then some i else none');
+        chunks.push('    | none => none');
+        chunks.push('  | none => none');
+        chunks.push('');
+        keys.forEach(function (key) {
+            var group = groups[key];
+            var owner = leanIdent(group.owner);
+            var field = 'n.' + leanIdent(group.pointer.name);
+            var fco = group.owner === 'FCO' ? 'n' : 'n.toFCO';
+            var name = leanString(group.pointer.name);
+            var targets = group.pointer.targetTypes || [];
+            var claim = group.ids ? field + ' = ' + fco + '._pointers.lookup ' + name :
+                '(' + field + '.map fun t => t._id) = _ptrExpect ' + fco + ' ' + name + ' (fun t => ' +
+                targets.map(function (target) { return 'isA t .' + ctorIdent(target); }).join(' || ') + ')';
+            var start;
+            for (start = 0; start < group.nodes.length; start += FAITHFUL_BLOCK) {
+                chunks.push('-- ' + group.owner + '.' + group.pointer.name);
+                chunks.push('theorem ' + leanIdent('_ptr_faithful_' + counter) + ' : ∀ n ∈ (' +
+                    listTerm(group.nodes.slice(start, start + FAITHFUL_BLOCK).map(function (node) {
+                        var term = nodeTerm(node, rootId);
+                        return node.metaType === group.owner ? term : '(' + term + ' : ' + owner + ')';
+                    })) + ' : List ' + owner + '), ' + claim + ' := by decide +kernel');
+                chunks.push('');
+                counter += 1;
+            }
+        });
+        return chunks.join('\n');
     }
 
     // `asT id`: the node with that id as a T value, if the model has one and its type is T or a
@@ -1971,7 +2058,9 @@
         _number_faithful: 'The numbering of the nodes for supported(...) misses a node or gives two nodes the ' +
             'same number. This is a generator error, not a model error.',
         _descendants_complete: 'The walk for descendants(...) stops before the deepest node, so it ' +
-            'could miss nodes. This is a generator error, not a model error.'
+            'could miss nodes. This is a generator error, not a model error.',
+        _ptr_faithful: 'A pointer field of a node does not match the pointer recorded in its _pointers. ' +
+            'This is a generator error, not a model error.'
     };
 
     var FAITHFUL_BLOCK = 64;
@@ -2638,6 +2727,8 @@
                 modelBody.push('');
             });
             modelBody.push(emitResolve(nodes, rootId));
+            modelBody.push('');
+            modelBody.push(emitPointerChecks(ordered, types, rootId));
             modelBody.push('');
             readers = {};
             modelBody.push(emitContained(scopeType, types, nodes, rootId, readers));
@@ -3312,6 +3403,12 @@
             return result;
         });
         noteAlways(options, theorems);
+        // A failed self-check of the generator means the Lean files do not say what WebGME holds: no verdict.
+        theorems.forEach(function (item) {
+            if (!broken && item.kind === 'generator' && item.status === 'failed') {
+                broken = 'Lean refused ' + item.name + '. ' + generatorCheck(item.name);
+            }
+        });
         // With nothing shown to fail and something left open, there is no verdict.
         if (!broken && !theorems.some(function (item) { return item.status === 'failed'; })) {
             broken = Object.keys(open).map(function (name) { return open[name]; }).filter(Boolean)[0] ||

@@ -16,6 +16,10 @@ First release, to become 0.1.0.
 - Rules over the concepts of any WebGME metamodel, checked on a model by Lean. *Holds* and *Broken* are both proved, and a broken
   rule names the elements at fault.
 - For rules of four common shapes, a proved statement of what the rule means in every model.
+- `isSet(x->p)`: the pointer is set, to a target or to null. WebGME tells a null pointer from an unset one; the Lean model now
+  records both (`_nullPointers`). `x->p == null` keeps its meaning, "has no target", for both.
+- `_ptr_faithful_N`: on every run, Lean proves that each typed pointer field agrees with the pointer recorded in `_pointers`. A
+  failed self-check of the generator is now a tool error with no verdict.
 - The *ConstraintManager* tab for writing and checking rules, and the CheckWithLean plugin for scripts.
 - `always` rules about behavior over time, for languages with a theory. The equations of a theory are written by hand and trusted.
 - Optional: drafting rules from plain English with a language model, and checking every commit.

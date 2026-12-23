@@ -62,31 +62,30 @@ Each pointer is written twice: as a typed field and as an id in `_pointers`. Gen
 |---|---|---|---|
 | target | the target's path | yes | `setPointer(n, p, t)` |
 | null | `null` | yes | `setPointer(n, p, null)`; an instance can override an inherited target with null |
-| unset | `undefined` | no | never set, or `deletePointer`; **deleting the target also unsets the pointer** |
+| unset | `undefined` | no | never set, or `deletePointer` |
 
-So a null pointer is always deliberate: a set pointer with no target. It cannot break a META rule
-(null has no type) but can break other rules.
+Deleting a target can leave either: in a small unsaved test it unset the pointer, but in our Cauer
+data `core.deleteNode` on the ground left two connections with `dst` null. So null is not always
+deliberate. It cannot break a META rule (null has no type) but can break other rules.
 
-**Gap found:** the reader keeps `null` in `model.json`, but `emitNode` drops it from `_pointers`
-(`filter(!!target)`), so today null reads exactly like unset. Task 0 first fixes the encoding:
+**Done (2026-12-22).** Before, the reader kept `null` but the generator dropped it from `_pointers`,
+so null read exactly like unset everywhere (checked: every reader of `node.pointers`; a test now pins
+that the generated Lean for null and for unset differ only in the new field). Now:
 
-- `_pointers : List (String × Option NodeId)`: `(p, some t)` for a target, `(p, none)` for null, no
-  entry for unset;
-- typed field = `some t` exactly when `_pointers` has `(p, some t)`, `t` is in the checked model, and
-  `t`'s type is one the metamodel allows for `p`; otherwise `none` (null, unset, target outside the
-  scope, or target of a wrong type);
-- pointers that hold ids (`holdsIds`) are written as `some id` whatever the target is; their theorem
-  is plain equality with `_pointers`.
-
-The `_ptr_faithful_N` theorems then state this contract node by node. What `x->p == null` means in
-the rule language (no target, or exactly null) is a language decision, recorded in the docs before
-`Holds` is written.
+- `_nullPointers : List String := []` on `FCO` names the pointers set to null; `_pointers` keeps only
+  pointers with a target (unchanged, so no existing reader changed);
+- `x->p == null` keeps its meaning, "has no target", for null and unset alike; no verdict changes;
+- new `isSet(x->p)`: set, to a target or to null;
+- `_ptr_faithful_N` theorems, per (concept, pointer) in blocks of 64 nodes: typed field = `some t`
+  exactly when `_pointers` has `t`, `t` resolves in the checked model and `isA` one of the META's
+  target types; otherwise `none`. Id-holding pointers equal their `_pointers` entry;
+- a failed generator self-check (`_kids_faithful`, `_number_faithful`, `_descendants_complete`,
+  `_ptr_faithful`) is now a tool error with no verdict, as the Goal asks.
 
 **Out of scope** is a choice of ours, not WebGME's: a check reads only the part of the project under
 scrutiny, so a target outside it is known to exist (it is in `_pointers`) but is not read further.
 
-This pins down the encoding that `Holds` (Task 1) must follow. Measure the added time on the car
-right after: the budget for the later tasks depends on it.
+This pins down the encoding that `Holds` (Task 1) must follow. Measure the added time on the car right after: the budget for the later tasks depends on it.
 
 ## Task 1. Define the rule language in Lean
 
@@ -101,7 +100,7 @@ slow.
 
 | Wave | Forms |
 |---|---|
-| 1 | `forall`, `exists`, `where`, `and`, `or`, `not`, `implies`, `==`, `!=`, attributes, pointers, `null`, `T`, `descendants(T)`, `supported` |
+| 1 | `forall`, `exists`, `where`, `and`, `or`, `not`, `implies`, `==`, `!=`, attributes, pointers, `null`, `isSet`, `T`, `descendants(T)`, `supported` |
 | 2 | `unique`, `one`, `count`, `<`, `<=`, sets, `all`/`any`, `children`, `siblings`, `pointingTo` |
 | 3 | `reachableStd`, `reachableBy`, `connectedStd` (by `Reach.Path`); with these and `supported … where`, discrete runs are covered |
 | not planned | theory functions and continuous `always` (they rest on theory files, which stay trusted); these report "translation not checked" |

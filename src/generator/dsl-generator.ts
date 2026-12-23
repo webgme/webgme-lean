@@ -359,6 +359,8 @@ export function generateLeanTypes(dsl: DomainDSL): string {
       fields.push(`  _containment : List ${techType('NodeId')}`);
       fields.push(`  _parent : Option ${techType('NodeId')}`);
       fields.push(`  _pointers : List (String × ${techType('NodeId')})`);
+      // Pointers set to null: set, but with no target. An unset pointer is in neither list.
+      fields.push('  _nullPointers : List String := []');
     }
     for (const attribute of concept.attributes) {
       fields.push(`  ${attribute.name} : ${attribute.type}`);

@@ -1,7 +1,8 @@
 /*eslint-env node, mocha*/
 /**
  * Pointers end to end (docs/lean-encoding.md#pointers): every pointer field is an Option, the raw
- * `_pointers` table records every pointer that is set, and no META rule asks for a pointer to be set
+ * `_pointers` table records every pointer that has a target and `_nullPointers` every one set to null,
+ * `_ptr_faithful_N` proves the typed fields agree with `_pointers`, and no META rule asks for a pointer to be set
  * (WebGME has no required pointer; a user writes `!= null` when one is needed). The path is the one CheckWithLean takes: language → Lean types → instances → Lean.
  */
 
@@ -100,13 +101,22 @@ var constraints = [
     'forall r in Ref: r->ref.name != "other" and (exists q in Ref: q->ref.name == "t")'
 ].join('\n');
 
-function program(withUnset, text) {
-    var dsl = leanFix.generateDomainDSL({name: 'Pointers', rootType: 'Case',
+function domainDSL() {
+    return leanFix.generateDomainDSL({name: 'Pointers', rootType: 'Case',
         nodes: leanCheck.metamodelNodes(language)});
+}
+
+function typesOf() {
     var types = {};
-    dsl.typeDefinitions.forEach(function (type) {
+    domainDSL().typeDefinitions.forEach(function (type) {
         types[type.name] = type;
     });
+    return types;
+}
+
+function program(withUnset, text) {
+    var dsl = domainDSL();
+    var types = typesOf();
     return leanCheck.buildProgram({
         domainSource: leanFix.generateLeanTypes(dsl),
         scopeType: 'Case',
@@ -117,9 +127,11 @@ function program(withUnset, text) {
     });
 }
 
+var runs = 0;
+
 function runLean(source) {
     var leanDir = path.join(__dirname, '../../lean');
-    var filePath = path.join(os.tmpdir(), 'webgme-lean-pointers-' + process.pid + '.lean');
+    var filePath = path.join(os.tmpdir(), 'webgme-lean-pointers-' + process.pid + '-' + (runs += 1) + '.lean');
     fs.writeFileSync(filePath, source);
     return new Promise(function (resolve) {
         var proc = spawn('lake', ['env', 'lean', filePath], {cwd: leanDir});
@@ -189,6 +201,73 @@ describe('pointers (docs/lean-encoding.md#pointers)', function () {
         var built = program(false, 'constraintset P for Case\nconstraint C [error]\nforall s in Step: s->next.name != "x"');
         assert.strictEqual(built.ok, false);
         assert.match(built.error, /through the pointer next of Step yet, because it can lead back to Step/);
+    });
+
+    // WebGME has three pointer states: a target, null (set, no target) and unset. `== null` reads null
+    // and unset alike (neither has a target); only `isSet` tells them apart.
+    it('reads a null pointer like an unset one everywhere but in _nullPointers', function () {
+        var asNull = program(false);
+        var unset = instances(false);
+        var built;
+        delete unset[2].pointers.alt;
+        assert.strictEqual(unset[2].id, '/a/r1');
+        built = leanCheck.buildProgram({
+            domainSource: leanFix.generateLeanTypes(domainDSL()), scopeType: 'Case', rootId: '/a', nodes: unset,
+            text: constraints, types: typesOf()
+        });
+        assert.ok(asNull.source.indexOf('  _nullPointers := ["alt"]') !== -1);
+        assert.strictEqual(asNull.source.replace('  _nullPointers := ["alt"]\n', ''), built.source);
+        assert.ok(asNull.domainModule.indexOf('_nullPointers : List String := []') !== -1);
+    });
+
+    it('proves that every typed pointer field agrees with _pointers', function () {
+        var built = program(true);
+        assert.ok(/theorem _ptr_faithful_0 : ∀ n ∈ \(\[[^\]]*n_a_r1[^\]]*\] : List Ref\), \(n.ref.map fun t => t._id\) = _ptrExpect n.toFCO "ref"/.test(built.source));
+        assert.ok(/n.next = n.toFCO._pointers.lookup "next" := by decide \+kernel/.test(built.source));
+    });
+
+    it('refuses a typed field that disagrees with _pointers, as a generator error', function () {
+        var built = program(false);
+        var dropped = built.source.replace(/(def n_a_r1 : Ref := \{[^}]*ref := )\(some n_a_t\)/, '$1none');
+        var redirected = built.source.replace(/(def n_a_s1 : Step := \{[^}]*next := )\(some ⟨0x2f612f7332⟩\)/,
+            '$1(some ⟨0x2f612f7331⟩)');
+        needsLean.call(this);
+        assert.notStrictEqual(dropped, built.source);
+        assert.notStrictEqual(redirected, built.source);
+        return Promise.all([runLean(dropped), runLean(redirected)]).then(function (results) {
+            [dropped, redirected].forEach(function (source, at) {
+                var result = results[at];
+                var options = {source: source, text: constraints, nodes: instances(false), rootId: '/a',
+                    ok: result.code === 0, finished: true, exitCode: result.code, log: result.output};
+                var report = leanCheck.theoremResults(options);
+                assert.notStrictEqual(result.code, 0);
+                assert.strictEqual(report.status, 'error');
+                assert.match(report.error, /does not match the pointer recorded in its _pointers/);
+            });
+        });
+    });
+
+    it('tells a null pointer from an unset one with isSet', function () {
+        var text = 'constraintset P for Case\n' +
+            'constraint NullAltIsSet [error]\nexists r in Ref: isSet(r->alt) and r->alt == null\n' +
+            'constraint EveryAltIsSet [error]\nforall r in Ref: isSet(r->alt)\n' +
+            'constraint EveryRefIsSet [error]\nforall r in Ref: isSet(r->ref)';
+        var built = program(false, text);
+        assert.strictEqual(built.ok, true, built.error);
+        needsLean.call(this);
+        return runLean(built.source).then(function (result) {
+            assert.notStrictEqual(result.code, 0);
+            assert.doesNotMatch(result.output, /NullAltIsSet checkedModel\n+is false/);
+            assert.doesNotMatch(result.output, /EveryRefIsSet checkedModel\n+is false/);
+            assert.match(result.output, /EveryAltIsSet checkedModel\n+is false/);
+            assert.doesNotMatch(result.output, /_ptr_faithful/);
+        });
+    });
+
+    it('takes one pointer in isSet', function () {
+        var built = program(false, 'constraintset P for Case\nconstraint C [error]\nforall r in Ref: isSet(r)');
+        assert.strictEqual(built.ok, false);
+        assert.match(built.error, /isSet takes one pointer, as in isSet\(x->p\)/);
     });
 
     it('refuses to order a value read through a pointer', function () {

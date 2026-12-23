@@ -451,6 +451,7 @@ var WebGMELeanFix = (() => {
         fields.push(`  _containment : List ${techType("NodeId")}`);
         fields.push(`  _parent : Option ${techType("NodeId")}`);
         fields.push(`  _pointers : List (String \xD7 ${techType("NodeId")})`);
+        fields.push("  _nullPointers : List String := []");
       }
       for (const attribute of concept.attributes) {
         fields.push(`  ${attribute.name} : ${attribute.type}`);
