@@ -609,7 +609,9 @@
             evidence: args[2].name,
             reference: reference ? reference.expr.name : null,
             pointer: reference ? reference.name : null,
-            concepts: [args[1].name, args[2].name].concat(reference ? [reference.expr.name] : [])
+            concepts: [args[1].name, args[2].name].concat(reference ? [reference.expr.name] : []),
+            // Only from `eventually` (applyRuns): the evidence is the elements that meet a condition, and nothing leads on from them.
+            where: expr.where || null
         };
     }
 
@@ -639,6 +641,9 @@
     }
 
     function supportName(parts) {
+        if (parts.where) {
+            return leanFix.derivedIdent('_runs', parts.where.rule);
+        }
         return leanFix.derivedIdent('_support', parts.concepts.concat(parts.pointer || []).join('_'));
     }
 
@@ -659,6 +664,9 @@
         var references = parts.reference && all(parts.reference);
         hasPointer(parts.connection, 'src');
         hasPointer(parts.connection, 'dst');
+        if (parts.where) {
+            return runsDef(parts, types, scopeType);
+        }
         if (references) {
             hasPointer(parts.reference, parts.pointer);
         }
@@ -682,6 +690,35 @@
                 leanIdent(scopeType) + ' e._id',
             ''
         ].filter(function (line) { return line !== null; });
+    }
+
+    /**
+     * `eventually P` over discrete runs: the steps as arrows, the states that meet P as evidence, and no arrow out of those. Then
+     * Supported s says that every run from s comes to a state with P: none ends or goes round in a circle before.
+     */
+    function runsDef(parts, types, scopeType) {
+        var scope = leanIdent(scopeType);
+        var variable = leanIdent(parts.where.variable);
+        var env = {model: 'checked', vars: {}};
+        var binders = ['[_Numbered ' + scope + ']'];
+        env.vars[parts.where.variable] = {lean: variable, typeName: parts.evidence};
+        containedInstanceBinders(types, scopeType, [{body: parts.where.body}]).split(/(?=\[)/).concat(
+            [parts.connection, parts.evidence].map(function (name) { return '[_Descendants ' + scope + ' ' + leanIdent(name) + ']'; })
+        ).forEach(function (binder) {
+            binder = binder.trim();
+            if (binder && binders.indexOf(binder) === -1) {
+                binders.push(binder);
+            }
+        });
+        return [
+            '-- The runs: ' + parts.connection + ' steps, stopping at a ' + parts.evidence + ' that meets the condition of ' + parts.where.rule + '.',
+            'def ' + supportName(parts) + ' (checked : ' + scope + ') ' + binders.join(' ') + ' : WebGMELean.Argument :=',
+            '  let reached := (' + descendantsCollection(parts.evidence, 'checked') + '.filter fun ' + variable + ' => ' +
+                translateExpr(parts.where.body, env, types, scopeType) + ').filterMap fun e => _Numbered.number ' + scope + ' e._id',
+            '  ⟨(' + descendantsCollection(parts.connection, 'checked') + '.filterMap fun c =>',
+            '      _arrow ' + scope + ' (c._pointers.lookup "src") (c._pointers.lookup "dst")).filter fun a => !reached.contains a.1, reached⟩',
+            ''
+        ];
     }
 
     function supportedProp(expr, env, types, scopeType) {
@@ -867,6 +904,9 @@
             }
             if (expr.k === 'call' && expr.name === 'supported') {
                 walk(supportArgs(expr).item);
+                if (expr.where) {
+                    walk(expr.where.body);
+                }
                 return;
             }
             if (expr.k === 'name' && types[expr.name]) {
@@ -2216,8 +2256,9 @@
                 argument + '.Developed _y) ∧\n      (¬ ' + argument + '.Reaches ' + item + ' ' + item + ' ∧ ∀ _y, ' + argument +
                 '.Reaches ' + item + ' _y → ¬ ' + argument + '.Reaches _y _y))';
             var names = at.binders.map(function (binder) { return binder.slice(1).split(' : ')[0]; }).join(' ');
-            var text = (at.item ? 'for every ' + at.item + ', ' : '') + 'all ' + parts.connection +
-                ' chains from it lead on until they reach ' + parts.evidence + ', and none runs in a circle.';
+            var text = (at.item ? 'for every ' + at.item + ', ' : '') + (parts.where ? 'every run from it reaches a ' + parts.evidence +
+                ' that meets the condition, and none runs in a circle before.' : 'all ' + parts.connection +
+                ' chains from it lead on until they reach ' + parts.evidence + ', and none runs in a circle.');
             if (at.split) {
                 add('means', [
                     params + ' (rule : ' + rule + ' checked)' + spaced(at.binders) + ' :',
@@ -2423,6 +2464,88 @@
         }).concat('');
     }
 
+    var NO_RUNS = 'This language defines no runs, so always, never and eventually say nothing about its models. A theory that ' +
+        'declares them is named with uses (docs/always.md).';
+
+    /**
+     * Rules with always, never or eventually, read against the runs of the language (docs/always.md):
+     * - discrete runs (a theory with `runs`: a start and a step concept): `always P` becomes an ordinary rule about every state that a
+     *   run reaches, `never P` is `always not P`, and `eventually P` says that every run from a start comes to a state with P;
+     * - continuous runs (a theory with `quantities`): `never abs(x.q) > L` is `always abs(x.q) <= L`, and `eventually` has no law;
+     * - no runs: the rule is not shown.
+     * A rule that can only be not shown gets `notShown`, the reason.
+     */
+    function applyRuns(constraints, theories, types) {
+        var discrete = theories.filter(function (theory) { return theory.runs && theory.runs.start; })[0];
+        var continuous = theories.some(function (theory) { return theory.quantities; });
+        return constraints.map(function (constraint) {
+            var body = constraint.body;
+            var inner = body.k === 'quant' && body.body.k === 'always' ? body.body : null;
+            if (!isAlways(constraint)) {
+                return constraint;
+            }
+            if (discrete && body.k === 'always') {
+                return Object.assign({}, constraint, {runs: discrete.name, body: discreteRule(constraint.name, body, discrete.runs, types)});
+            }
+            if (discrete && !continuous) {
+                throw new Error('With the runs of ' + discrete.name + ', a rule is always P, never P or eventually P, where P talks about ' +
+                    stateOf(discrete.runs).name + ', the ' + stateOf(discrete.runs).of + ' a run is in.');
+            }
+            if (continuous && inner && inner.word === 'never') {
+                var left = inner.body;
+                if (left.k !== 'bin' || left.op !== '>') {
+                    throw new Error('A rule about behavior has the form: forall x in Concept: never abs(x.quantity) > limit.');
+                }
+                return Object.assign({}, constraint, {body: Object.assign({}, body, {
+                    body: {k: 'always', word: 'always', body: {k: 'bin', op: '<=', left: left.left, right: left.right}}})});
+            }
+            if (continuous && inner && inner.word === 'eventually') {
+                return Object.assign({}, constraint, {body: {k: 'bool', v: true}, notShown: 'No theory of this set has a law for eventually: it says what is ' +
+                    'kept at every moment, not what is reached.'});
+            }
+            if (continuous) {
+                return constraint;
+            }
+            return Object.assign({}, constraint, {body: {k: 'bool', v: true}, notShown: NO_RUNS});
+        });
+    }
+
+    function stateOf(runs) {
+        return runs.state || {name: 'state', of: runs.stateConcept};
+    }
+
+    // The ordinary rule that a discrete `always`, `never` or `eventually` amounts to.
+    function discreteRule(name, temporal, runs, types) {
+        var state = stateOf(runs);
+        var start = '_start';
+        [runs.start, runs.step, state.of].forEach(function (concept) {
+            if (!types[concept]) {
+                throw new Error('The runs name the concept ' + concept + ', which this language does not have.');
+            }
+        });
+        if (temporal.word === 'eventually') {
+            return {k: 'quant', q: 'forall', variable: start, domain: runs.start, within: 'descendants', below: null, condition: null,
+                body: {k: 'call', name: 'supported', args: [{k: 'name', name: start}, {k: 'name', name: runs.step}, {k: 'name', name: state.of}],
+                    where: {rule: name, variable: state.name, body: temporal.body}}};
+        }
+        var reached = {k: 'quant', q: 'exists', variable: start, domain: runs.start, within: 'descendants', below: null, condition: null,
+            body: {k: 'bin', op: 'or', left: {k: 'bin', op: '==', left: {k: 'name', name: start}, right: {k: 'name', name: state.name}},
+                right: {k: 'call', name: 'reachableStd', args: [{k: 'name', name: start}, {k: 'name', name: state.name},
+                    {k: 'name', name: runs.step}, {k: 'name', name: 'directed'}]}}};
+        return {k: 'quant', q: 'forall', variable: state.name, domain: state.of, within: 'descendants', below: null, condition: reached,
+            body: temporal.word === 'never' ? {k: 'not', expr: temporal.body} : temporal.body};
+    }
+
+    // A rule that can only be not shown: one theorem that fails, with the reason, and the rule resting on it.
+    function notShownRule(constraint) {
+        var need = THEORY + 'none_' + constraint.name + '_holds';
+        return {
+            record: {constraint: constraint.name, theory: '', about: '', needs: [{theorem: need, text: constraint.notShown}]},
+            theorems: ['theorem ' + leanIdent(need) + ' : False := by decide',
+                'theorem ' + leanIdent(constraint.name + '_holds') + ' : False := ' + leanIdent(need), '']
+        };
+    }
+
     // Only with reachableStd and reachableBy: an arrow between two nodes of the model, or none if an end lies outside it.
     var REACH_PRELUDE = [
         'def _edge (scope : Type) [_Numbered scope] (source target : Option _NodeId) : Option (Nat × Nat) :=',
@@ -2486,6 +2609,7 @@
             theories.forEach(function (theory) {
                 reads = reads.concat((theory.reads || []).filter(function (name) { return reads.indexOf(name) === -1; }));
             });
+            parsed.constraints = applyRuns(parsed.constraints, theories, types);
             if (options.constraintsOnly) {
                 nodes = readableNodes(nodes, rootId, parsed.constraints, types, reads);
                 modelBody.push('-- Only the nodes that the constraints can read. META rules are not checked here.');
@@ -2551,6 +2675,12 @@
                 theorems = theorems.concat(theoryConditions(theory));
             });
             (parsed.constraints || []).forEach(function (constraint) {
+                if (constraint.notShown) {
+                    var unshown = notShownRule(constraint);
+                    always.push(unshown.record);
+                    theorems = theorems.concat(unshown.theorems);
+                    return;
+                }
                 if (isAlways(constraint)) {
                     always.push(alwaysRule(constraint, theories, types, scopeType));
                     constraintDefs = constraintDefs.concat(constraint.definition);

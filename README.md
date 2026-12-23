@@ -57,7 +57,7 @@ proved. Every run record has the Lean files, so you can read them and run Lean o
 | --- | --- |
 | [Drafting](docs/drafting.md) | A language model writes a first version of a rule from plain English. Lean compiles every draft |
 | [Evidence for each commit](docs/evidence-store.md) | A service checks every commit and keeps the results |
-| [Rules about behavior](docs/always.md) | `always abs(c.v) <= 5`: limits at every moment, proved from equations that an expert writes once per language |
+| [Rules about behavior](docs/always.md) | `always`, `never`, `eventually` over the runs of a language: a start and a step for a statechart, or equations that an expert writes once (`always abs(c.v) <= 5`) |
 
 ## Try it
 
@@ -119,6 +119,7 @@ forall i in descendants(Input): exists f in descendants(Flow): f->dst == i
 | `reachableStd(a, b, C, directed \| undirected)` | A chain of connections `C` leads from `a` to `b`, read from `src` to `dst` or either way |
 | `reachableBy(a, b, "p")` | Following pointer `p` leads from `a` to `b` |
 | `define name(x) = ...` | A part of a rule with a name, used like a function |
+| `always P`, `never P`, `eventually P` | Over the runs that a theory declares for the language ([always.md](docs/always.md#runs)) |
 | `uses Theory`, then `f(x)` | Functions written in Lean by the server's administrator ([always.md](docs/always.md#functions-for-rules)) |
 
 Names with spaces or dots, and names that several concepts share, are written in `«…»`, such as `c.«Status Summary»`

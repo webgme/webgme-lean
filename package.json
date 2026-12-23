@@ -14,6 +14,7 @@
     "config",
     "docs",
     "examples",
+    "theories",
     "app.js",
     "webgme-setup.json",
     "CHANGELOG.md",

@@ -6,7 +6,8 @@ var assert = require('assert'),
     path = require('path'),
     spawnSync = require('child_process').spawnSync,
     leanFix = require('../../src/common/leanFix'),
-    leanCheck = require('../../src/common/leanCheck');
+    leanCheck = require('../../src/common/leanCheck'),
+    theories = require('../../src/common/theories');
 
 describe('examples/statechart', function () {
     this.timeout(120000);
@@ -18,8 +19,17 @@ describe('examples/statechart', function () {
         var dsl = leanFix.generateDomainDSL(metamodel);
         var types = {};
         dsl.typeDefinitions.forEach(function (type) { types[type.name] = type; });
+        var text = fs.readFileSync(path.join(folder, 'constraints.wgl'), 'utf8');
+        var saved = process.env.WEBGME_LEAN_THEORIES;
+        process.env.WEBGME_LEAN_THEORIES = path.join(__dirname, '../../theories');
+        var given = theories.forText(text, 'StateChart');
+        if (saved === undefined) {
+            delete process.env.WEBGME_LEAN_THEORIES;
+        } else {
+            process.env.WEBGME_LEAN_THEORIES = saved;
+        }
         var program = leanCheck.buildProgram({domainSource: leanFix.generateLeanTypes(dsl), scopeType: 'StateChart', rootId: model.root,
-            nodes: model.nodes, text: fs.readFileSync(path.join(folder, 'constraints.wgl'), 'utf8'), types: types});
+            nodes: model.nodes, text: text, types: types, theories: given});
         var file = path.join(os.tmpdir(), 'webgme-lean-example-' + process.pid + '.lean');
         assert.strictEqual(program.ok, true, program.error);
         fs.writeFileSync(file, program.source);

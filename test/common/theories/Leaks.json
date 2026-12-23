@@ -1,5 +1,6 @@
 {
   "about": "Tanks that only leak: the level never rises.",
+  "runs": {"time": "continuous"},
   "scope": "Plant",
   "reads": ["Tank"],
   "conditions": {"NothingFlowsIn": "no tank has a leak below zero"},

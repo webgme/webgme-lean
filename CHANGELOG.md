@@ -25,7 +25,11 @@ First release, to become 0.1.0.
   `reachableBy` for chains of a pointer. Reaching is proved once for every model (`WebGMELean.Reach`).
 - Functions written in Lean, given to rules by a theory on the server. Theories can be kept in one folder per project kind.
 - After each rule, the check asks Lean what the proof rests on. A proof that needs `sorry` or an axiom of its own gets no verdict.
+- `never` and `eventually` beside `always`, over the runs that a theory declares for a language. Discrete runs are a start and a
+  step concept, with no Lean: `theories/StateChart/StatechartRuns.json` comes with webgme-lean. A language without runs gets *Not
+  shown* for such rules.
 
 ### Changed
 
+- A rule with `always` in a set without a theory is *Not shown*, no longer refused.
 - `reachableVia` and `connected` are replaced by `reachableStd` and `connectedStd`. The check says so when it meets them.

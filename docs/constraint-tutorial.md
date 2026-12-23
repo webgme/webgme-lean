@@ -345,7 +345,25 @@ its proofs rest on nothing that Lean takes on trust, is in [always.md](always.md
 | No value twice, but only among some | `forall a in T where ...: forall b in T where ...: a.name == b.name implies a == b` |
 | A number in a range | `count(Flow) >= 1 and count(Flow) <= 20` |
 
-Rules about what happens **over time** have a form of their own, see [always.md](always.md).
+## Over time: always, never, eventually
+
+Rules about what happens while a system runs use `always`, `never` and `eventually`. They range over the language's runs, which a
+theory declares once for the language ([always.md](always.md#runs)). For a statechart, a run starts in the InitState and moves along
+transitions, and `active` is the state it is in:
+
+```
+uses StatechartRuns
+
+constraint ErrorNeverReached [error]
+never active.name == "Error"
+
+constraint RunsEnd [warning]
+eventually (exists e in EndState: e == active)
+```
+
+`always` and `never` are broken at the states that a run reaches; `eventually` at the place where runs stop, or go round in a circle,
+before they get there. For Modelica, runs are the solutions of the equations: `forall c in Capacitor: always abs(c.v) <= 5`. A
+language that declares no runs, such as the FM Receiver's, accepts the words, but such rules are *Not shown*.
 
 ## When a rule does not work
 
@@ -365,7 +383,7 @@ Rules that read `.siblings`, `.children` inside `all` or `any`, or `reachableBy`
 
 ```
 constraintset <Name> for <Concept>
-uses <Theory>                                  // optional: functions written in Lean
+uses <Theory>                                  // optional: runs, or functions written in Lean
 
 define <name>(<parameter>, ...) = <part of a rule>   // optional, any number
 
@@ -389,6 +407,7 @@ constraint <Name> [error | warning | info]
 | `reachableStd(a, b, Connection, directed \| undirected)` | a chain of connections leads from `a` to `b` |
 | `reachableBy(a, b, "pointer")` | following the pointer leads from `a` to `b` |
 | `<name>(...)` | a `define`, or a function of a theory |
+| `always P`, `never P`, `eventually P` | over the runs of the language ([always.md](always.md#runs)) |
 | `true`, `false`, `null`, `"text"`, `42`, `3.14` | values |
 
 Names with spaces or dots are written `«like this»`, see [naming.md](naming.md). How each form becomes Lean is in

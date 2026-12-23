@@ -290,14 +290,18 @@ Parser.prototype.parseConstraint = function () {
     return {name: name, severity: severity, body: this.parseExpr()};
 };
 
+var TEMPORAL = {always: true, never: true, eventually: true};
+
 Parser.prototype.parseExpr = function () {
     if (this.at('forall') || this.at('exists') || this.atOne()) {
         return this.parseQuantifier();
     }
-    // `always P`: P at every moment. Not a reserved word: a name is never followed by another name or a bracket here.
-    if (this.at('ident') && this.peek().v === 'always' && ['ident', '(', 'num'].indexOf(this.tokens[this.pos + 1].k) !== -1) {
-        this.next();
-        return {k: 'always', body: this.parseImplies()};
+    // `always P`, `never P`, `eventually P`: over the runs of the language (docs/always.md). Not reserved words: a name is
+    // never followed by another name, a bracket, a number or `not` here.
+    if (this.at('ident') && TEMPORAL[this.peek().v] &&
+            ['ident', '(', 'num', 'not', '!', 'str', 'true', 'false'].indexOf(this.tokens[this.pos + 1].k) !== -1) {
+        var word = this.next().v;
+        return {k: 'always', word: word, body: this.parseImplies()};
     }
     return this.parseImplies();
 };
@@ -493,7 +497,7 @@ function parseText(text) {
 var BUILT_IN = {
     count: true, sum: true, isEmpty: true, unique: true, descendants: true, supported: true, pointingTo: true,
     reachableStd: true, reachableBy: true, connectedStd: true, all: true, any: true, children: true, parent: true,
-    siblings: true, always: true, one: true
+    siblings: true, always: true, never: true, eventually: true, one: true
 };
 
 // Copies an expression; `rename` maps variable names to others.

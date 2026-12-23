@@ -102,13 +102,31 @@ describe('always(...) (docs/always.md)', function () {
 
     it('says what is wrong with a rule it cannot read', function () {
         function error(text) { return build(text, {}).program.error; }
-        assert.ok(/needs a theory/.test(error('constraintset S for Plant\n' + rule('A', 'forall x in Tank: always abs(x.h) <= 2'))));
+        assert.ok(/never abs\(x.quantity\) > limit/.test(error(HEADER + rule('A', 'forall x in Tank: never abs(x.h) <= 2'))));
         assert.ok(/no theory "Pumps"/.test(error('constraintset S for Plant\nuses Pumps\n' + rule('A', 'forall x in Tank: x.name != ""'))));
         assert.ok(/has the form/.test(error(HEADER + rule('A', 'forall x in Tank: always x.h <= 2'))));
         assert.ok(/has the form/.test(error(HEADER + rule('A', 'exists x in Tank: always abs(x.h) <= 2'))));
         assert.ok(/has the form/.test(error(HEADER + rule('A', 'forall x in Tank: x.level > 0 implies (always abs(x.h) <= 2)'))));
         assert.ok(/Known: h of Tank/.test(error(HEADER + rule('A', 'forall x in Tank: always abs(x.speed) <= 2'))));
         assert.ok(/must be a number/.test(error(HEADER + rule('A', 'forall x in Tank: always abs(x.h) <= x.name'))));
+    });
+
+    it('reads never as always with the limit the other way', function () {
+        var found = check(rule('Dry', 'forall b in Tank: never abs(b.h) > 2') + rule('Low', 'forall t in Tank: never abs(t.h) > 1.5'),
+            {a: [0.1, 0.5], b: [2, 0]});
+        assert.deepStrictEqual(found.labels, ['Dry: Always holds', 'Low: Not shown'], found.log);
+    });
+
+    it('does not show eventually, for which the theory has no law', function () {
+        var found = check(rule('Empties', 'forall b in Tank: eventually abs(b.h) <= 0.1'), {a: [1, 0.5]});
+        assert.deepStrictEqual(found.labels, ['Empties: Not shown'], found.log);
+        assert.ok(/a law for eventually/.test(found.items[0].detail), found.items[0].detail);
+    });
+
+    it('does not show a rule of a language that has no runs', function () {
+        var built = build('constraintset S for Plant\n' + rule('A', 'forall x in Tank: always abs(x.h) <= 2'), {a: [1, 1]});
+        assert.ok(built.program.ok, built.program.error);
+        assert.ok(/defines no runs/.test(built.program.always[0].needs[0].text));
     });
 
     it('names only the rule that is wrong', function () {

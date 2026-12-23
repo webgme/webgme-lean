@@ -1,7 +1,85 @@
-# Rules about behavior: `always`
+# Rules about behavior: `always`, `never`, `eventually`
 
-A rule can say what must be true at every moment while the modeled system runs, and Lean proves it from the equations of the parts.
-Nothing is simulated.
+A rule can say what must be true while the modeled system runs. Nothing is simulated: Lean proves it for every run.
+
+## Runs
+
+`always`, `never` and `eventually` are words for every language. What they range over is the language's **runs**, which a theory
+declares once for the language (its project kind). A run is a sequence of states in time, and every language gives the same three
+things:
+
+| Part | Statechart | Modelica | Other examples |
+| --- | --- | --- | --- |
+| state: what holds at one moment | the active state | the values of the quantities | Petri net: tokens per place; BIP: the state of every component |
+| start | the InitState | the start values | the initial marking |
+| step | a transition fires | the equations (derivatives) | a transition fires; an interaction runs |
+
+The words mean the same in every language:
+
+| Word | Meaning |
+| --- | --- |
+| `always P` | P holds in every state of every run |
+| `never P` | `always not P` |
+| `eventually P` | every run comes to a state with P |
+
+What differs between languages is the proof:
+
+| Runs | Declared by | Rules | Results |
+| --- | --- | --- | --- |
+| **discrete**, finitely many states | `runs` in the theory's JSON: a start and a step concept. No Lean | `always P`, `never P`, `eventually P`, where P talks about the state a run is in | Holds, or Broken at the states named |
+| **continuous** | `quantities`, and the equations and laws in Lean, written by an expert (below) | `forall x in C: always abs(x.q) <= limit`, or `never abs(x.q) > limit` | Always holds, or Not shown |
+| **none** | | any | Not shown: "This language defines no runs" |
+
+A language without runs still accepts the words: its rules are not shown, never proved by default. `eventually` over continuous runs is
+not shown either: a law says what is kept at every moment, not what is reached.
+
+### Discrete runs
+
+`theories/StateChart/StatechartRuns.json` comes with webgme-lean and is the runs of the StateChart seed:
+
+```json
+{
+  "about": "Runs of a statechart: a run starts in an InitState and moves along transitions. ...",
+  "scope": "StateChart",
+  "runs": {
+    "time": "steps",
+    "start": "InitState",
+    "step": "Transition",
+    "state": {"name": "active", "of": "State"},
+    "progress": "a state with a transition out of it does not stay forever"
+  }
+}
+```
+
+The step concept has `src` and `dst` pointers. `state` names the variable that rules use for the state a run is in. A set says
+`uses StatechartRuns`, and then:
+
+```
+constraint NoRunStuck [warning]
+always (exists t in Transition: t->src == active) or (exists e in EndState: e == active)
+
+constraint ErrorNeverReached [error]
+never active.name == "Error"
+
+constraint RunsEnd [warning]
+eventually (exists e in EndState: e == active)
+```
+
+| Rule | In Lean |
+| --- | --- |
+| `always P` | for every `active` that is a start or that a chain of steps leads to from a start, P: `reachableStd` with its proof (`WebGMELean/Reach.lean`) |
+| `eventually P` | for every start, `Argument.Supported`, with the states that meet P as the ends and no step out of them: every run comes to such a state, and none ends or goes round in a circle before. The theorem `R_means` says this for every model |
+
+A broken `always` or `never` names the states that a run reaches and that break the rule. A broken `eventually` names where runs
+escape: a state where a run stops, or the states of a circle that avoids P.
+
+**Guards and events are not read.** Every transition may fire. A rule that holds then holds for the real chart too, since its runs are
+among these. A broken rule means "reached, unless a guard prevents it".
+
+**Progress.** `eventually` assumes that a run does not stay forever in a state with a step out of it, and that a run that stops has
+stopped where it is. A language whose states may wait forever needs another reading; `progress` says which one a theory assumes.
+
+### Continuous runs
 
 ```
 constraintset Behavior for Model
@@ -19,14 +97,15 @@ forall c in Capacitor: always abs(c.v) <= 5
 | an expert of the domain | the theory: the equations, and a law that Lean proves from them | once for a language |
 | anyone | rules with `always` | for any model |
 
-## The form of a rule
+## The form of a rule about quantities
 
     forall x in Concept [where condition]: always abs(x.quantity) <= limit
+    forall x in Concept [where condition]: never abs(x.quantity) > limit
 
 The limit is a number or a number attribute of `x`. `Concept` covers elements at any depth below the scope. Other forms are refused
 with a message, which also lists the quantities that the theory knows. A set can mix such rules with ordinary ones.
 
-## What a check says
+## What a check says about quantities
 
 | Label | What happened |
 | --- | --- |
@@ -38,9 +117,12 @@ with a message, which also lists the quantities that the theory knows. A set can
 - A **condition** of the theory is not met, such as "no resistance is negative". The theory then says nothing about the model.
 - The limit is **lower than the law can promise**, such as 4 V for a capacitor that starts at 5 V.
 
+A theory with quantities says `"runs": {"time": "continuous"}`, for the reader; the quantities are what the check reads.
+
 ## A theory
 
-Two files in the folder `theories` of the app, or in the folder named by `WEBGME_LEAN_THEORIES`. The smallest one is
+Two files in the folder `theories` of the app, or in the folder named by `WEBGME_LEAN_THEORIES`; a theory with only discrete runs is
+the JSON file alone. Theories that come with webgme-lean (`theories/`, such as the runs of the StateChart seed) are found last. The smallest one is
 `test/common/theories/Leaks`: tanks that only leak, so that the water never rises.
 
 The folder can have one folder per kind of project, named after WebGME's project kind (usually the seed the project was made from), such

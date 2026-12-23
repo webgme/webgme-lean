@@ -4,6 +4,8 @@
 // Transition.event and Transition.guard are attributes. src and dst point at State.
 
 constraintset StatechartConstraints for StateChart
+// The runs of a statechart: theories/StateChart/StatechartRuns.json (docs/always.md#runs).
+uses StatechartRuns
 
 constraint UniqueStateNames [error]
 forall s1 in State:
@@ -73,3 +75,11 @@ forall s in State where not (exists e in EndState: e == s):
 constraint NamesDifferFromSiblings [error]
 forall s in State:
   all(o in s.siblings, o.name != s.name)
+
+// Rules about runs: a run starts in the InitState and moves along transitions (docs/always.md#runs).
+constraint NoRunStuck [warning]
+// Every state that a run reaches can move on, or is an end state.
+always (exists t in Transition: t->src == active) or (exists e in EndState: e == active)
+
+constraint RunsMeetNamedStates [error]
+never active.name == ""

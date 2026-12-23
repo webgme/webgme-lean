@@ -13,8 +13,11 @@
 }(this, function (fs, path, constraintCheck) {
     'use strict';
 
+    // The app's own first; then those that come with webgme-lean (theories/), such as the runs of the StateChart seed.
     function folders() {
-        return [process.env.WEBGME_LEAN_THEORIES, path.join(process.cwd(), 'theories')].filter(Boolean);
+        return [process.env.WEBGME_LEAN_THEORIES, path.join(process.cwd(), 'theories'),
+            path.join(process.cwd(), 'node_modules', 'webgme-lean', 'theories')]
+            .filter(Boolean).filter(function (folder, index, list) { return list.indexOf(folder) === index; });
     }
 
     /**
@@ -40,11 +43,16 @@
         names.filter(function (name) { return /^[A-Za-z]\w*$/.test(name); }).forEach(function (name) {
             places.some(function (folder) {
                 var file = path.join(folder, name);
-                if (!fs.existsSync(file + '.json') || !fs.existsSync(file + '.lean')) {
+                if (!fs.existsSync(file + '.json')) {
                     return false;
                 }
-                found[name] = Object.assign(JSON.parse(fs.readFileSync(file + '.json', 'utf8')),
-                    {name: name, source: fs.readFileSync(file + '.lean', 'utf8')});
+                var about = JSON.parse(fs.readFileSync(file + '.json', 'utf8'));
+                // Discrete runs are a start and a step concept: such a theory needs no Lean.
+                var lean = fs.existsSync(file + '.lean');
+                if (!lean && !(about.runs && about.runs.start && !about.quantities && !about.functions)) {
+                    return false;
+                }
+                found[name] = Object.assign(about, {name: name, source: lean ? fs.readFileSync(file + '.lean', 'utf8') : ''});
                 return true;
             });
         });
