@@ -1,0 +1,181 @@
+# Plan: let Lean check the WebGME-to-Lean translation
+
+Adjusted 2026-12-22 from [spec-original.md](spec-original.md) to the code as of webgme-lean e831951
+(runs, `always`/`never`/`eventually`, theories per project kind). The goals, the order of the tasks and
+the limits of the claim are unchanged. What changed is listed under each task as **Now**.
+
+## Goal
+
+Every run contains Lean theorems saying that each generated rule means what the rule text says and
+that the generated model matches the data read from WebGME. If such a theorem fails, the run reports
+a tool error and gives no verdict. A rule whose form is not covered yet reports "translation not
+checked"; it is never skipped silently.
+
+**What stays trusted.** Reading the project from WebGME, the choice of nodes in "Constraints only",
+the rule parser (until Task 5), our definition of what a rule means, and the theory files named with
+`uses`. `X_agrees` holds for every model, but only for that one rule. It does not prove the generator
+correct for all rules; never describe it that way.
+
+## Name
+
+"WGL" was a working name. The candidates are WRL ("WebGME rule language") and WGR ("WebGME rules");
+not decided yet. To keep the choice open, the code does not carry the shorthand:
+
+- Lean module `lean/WebGMELean/Rules.lean`, namespace `WebGMELean.Rules` (`Rules.Rule`, `Rules.Holds`).
+- Generated names: `X_rule`, `X_agrees`, `X_holds_by_meaning`, `X_broken_by_meaning`.
+- Docs say "the rule language" until a name is chosen; then one search-and-replace in prose.
+
+The prototype keeps `WGL` as a record of where this started.
+
+## What already exists
+
+The generator already proves several things about its own output each run (`GENERATOR_CHECKS` in
+`src/common/leanCheck.js`):
+
+- `_kids_faithful_N`: containment agrees with `_parent`, in blocks of 64 nodes.
+- `_number_faithful_N`: the numbering used by search trees agrees with the ids.
+- `_descendants_complete`: `_depth` levels of `descendants` reach every node.
+- Search trees (`_Tree`) for lookups by id.
+- The axiom check (`#print axioms`) on every theorem.
+
+Other pieces the plan builds on:
+
+- `WebGMELean.Argument.Supported` (what `supported` means) and `WebGMELean.Reach.Path` (what
+  `reachableStd`/`reachableBy`/`connectedStd` mean), both in `lean/WebGMELean/`.
+- `General.lean`, compiled once per rule set and metamodel and cached; the `R_means` theorems live
+  there already, so `X_agrees` fits there.
+- `define` is expanded by the parser before translation, so it needs no coverage of its own.
+- Runs rules are rewritten before translation (`applyRuns`): `always P`/`never P` become a `forall`
+  over the States reached from a start through `reachableStd`, and `eventually P` becomes `supported`
+  with a `where`. They are covered once those forms are.
+- Rules a language cannot show (no runs declared, no law for `eventually`) become **Not shown**
+  before translation. They get no `X_agrees` and keep reporting Not shown.
+
+## Task 0. Check pointers inside the generated model (first)
+
+Each pointer is written twice: as a typed field and as an id in `_pointers`. Generate
+`_ptr_faithful_N` theorems, in blocks like `_kids_faithful_N`, that the two agree for every node.
+
+**Now.** The exact contract, from `pointerFieldTerm`:
+
+- typed field = `some t` exactly when `_pointers` has `(p, t)`, `t` is in the checked model, and
+  `t`'s type is one the metamodel allows for `p`;
+- otherwise the typed field is `none` (unset, target outside the scope, or target of a wrong type);
+  `_pointers` still tells "unset" apart from the other two;
+- pointers that hold ids (`holdsIds`) are written as `some id` whatever the target is; their theorem
+  is plain equality with `_pointers`.
+
+This pins down the encoding that `Holds` (Task 1) must follow. Measure the added time on the car
+right after: the budget for the later tasks depends on it.
+
+## Task 1. Define the rule language in Lean
+
+`lean/WebGMELean/Rules.lean`: syntax (`Rule`, `Term`, `Coll`), a raw model (`Query → Val`) and the
+meaning (`Holds`). Start from `prototype/WGL.lean`.
+
+`Holds` follows the documented rules for unset pointers and targets outside the scope (Task 0's
+contract). `supported` is defined by `Argument.Supported`; the prototype's fuel-bounded version is too
+slow.
+
+**Now.** Coverage in waves; each wave is usable on its own:
+
+| Wave | Forms |
+|---|---|
+| 1 | `forall`, `exists`, `where`, `and`, `or`, `not`, `implies`, `==`, `!=`, attributes, pointers, `null`, `T`, `descendants(T)`, `supported` |
+| 2 | `unique`, `one`, `count`, `<`, `<=`, sets, `all`/`any`, `children`, `siblings`, `pointingTo` |
+| 3 | `reachableStd`, `reachableBy`, `connectedStd` (by `Reach.Path`); with these and `supported … where`, discrete runs are covered |
+| not planned | theory functions and continuous `always` (they rest on theory files, which stay trusted); these report "translation not checked" |
+
+Numbers must be decided in wave 1, though comparisons come in wave 2: typed attributes are Floats
+compared through `WebGMELean.exact`. The raw table and `Holds` read numbers the same way, or `==` and
+`<=` will disagree in odd places.
+
+## Task 2. Prove each generated rule
+
+In `buildProgram`, also write each rule as data, `X_rule : Rules.Rule`, from the parsed rule, in a
+separate function that does not call `translateProp`. Generate `Faithful raw d checked` (same
+elements, attributes, pointers and containment, for everything the rules read) and, in `General.lean`:
+
+```lean
+theorem X_agrees (f : Faithful raw d checked) :
+    X checked ↔ Rules.Holds d raw [checked._id] X_rule
+```
+
+`d` is the generator's `_depth`, which `_descendants_complete` already proves is enough.
+
+**Now.** The prototype's proof is a single `simp`, which will not carry nested quantifiers, `where`,
+pointer chains and `supported`. Instead:
+
+- prove one agreement lemma per construct, once, in `Rules.lean` (for example: a typed `forall` over
+  `desc T` agrees with `Coll.desc T` under `Faithful`);
+- have the generator emit the proof term in the same shape as the rule tree, using those lemmas.
+
+A failure then names the construct that failed, and adding a form means adding one lemma.
+
+**Exit test before Task 3:** the generated proof succeeds for every covered rule in
+`docs/constraint-tutorial.md`, `examples/statechart/constraints.wgl` and both case studies (BlueROV2
+and the car), plus the Modelica rules of the paper. If many fail, change the design instead of adding
+special cases.
+
+## Task 3. Prove each generated model (with Task 4)
+
+Write the described nodes (`model.json`) to Lean as a plain table, `raw`, in search trees like
+`_Tree`. Its keys are WebGME's own names for concepts, attributes and pointers, never names derived
+from the generated Lean, so one naming bug cannot affect both sides unnoticed. Prove
+`Faithful raw _depth checkedModel` by `decide +kernel` in blocks of 64 nodes. From `X_agrees` and
+this, derive `X_holds_by_meaning` or `X_broken_by_meaning` and report these as the verdict.
+
+**Now.** Budget: the car (9,497 elements) took 47 s to check and 82 s to prove as last measured
+(`notes/Results.md` in the paper repo), against limits of 2 and 5 minutes. `Faithful` is work of the
+same kind as `_kids_faithful`; measure on the car before committing to it for every run.
+
+## Task 4. Check the reading of WebGME
+
+Task 3 depends on this: without an independent reader, a mistake in `model.json` would reach both
+sides. Write a second, small reader that takes nodes straight from the exported project JSON, without
+the code that builds `model.json`; compare both tables and stop with a tool error if they differ. This
+is a test, not a proof.
+
+Also cover "Constraints only": run a set of rules and models with and without it and require the same
+verdicts.
+
+**Now.** Exporting is a separate WebGME code path (that is the point) but it costs time on large
+projects. Run the comparison in the test suite and for the evidence store; on interactive checks make
+it an option.
+
+## Task 5. Parse the rule text in Lean (later)
+
+A parser in Lean, with `parse "<rule text>" = some X_rule` proved per rule. The JavaScript parser is
+then no longer trusted.
+
+## Language models
+
+**Now.** Generating the Lean files calls no language model; the plugin calls one only to summarize a
+result after the verdict (`summarizeResult`, behind `llmSettings`). Add a test that `buildProgram`
+runs with networking stubbed to fail. Rules drafted through `src/common/leanDraft.js` are marked
+"drafted, please review" in the run record until a person saves them unchanged or edits them.
+
+## Tests
+
+- Planted generator mistakes, each must give a tool error, never a verdict: swap `==` and `!=`; swap
+  `src` and `dst` (targets inside the scope; outside it both fields are empty); `T` for
+  `descendants(T)`; drop a `where`; drop a node; change an attribute; redirect a pointer.
+  **Now** also: `always` written as `never`; a run start dropped from the reached set.
+- Verdicts unchanged on every rule in the tutorial, the statechart example, BlueROV2 (722 elements)
+  and the car (9,497).
+- Record the added time and memory; the car stays within 2 minutes to check and 5 to prove.
+- Every new theorem rests only on `propext`, `Classical.choice` and `Quot.sound`; no `native_decide`.
+- `prototype/check.sh` keeps passing until `Rules.lean` replaces it.
+
+**Done when** all tests pass and the run record lists, per rule, whether its translation was proved.
+
+## Order and the paper (abstract Jan 4, paper Jan 11)
+
+| When | Work | What the paper can say |
+|---|---|---|
+| now | Task 0, timing on the car | the pointer encoding is proved per run |
+| by ~Jan 8 | Task 1 wave 1, Task 2 with its exit test on the case studies | per rule, whether its translation was proved |
+| if time allows | Task 3 on BlueROV2 and the car | verdicts derived from the rule's meaning |
+| after | waves 2–3, Task 4, Task 5, LLM test | future work |
+
+The paper claims only what has run on the case studies by the deadline, worded per rule as above.
