@@ -85,7 +85,10 @@ that the generated Lean for null and for unset differ only in the new field). No
 **Out of scope** is a choice of ours, not WebGME's: a check reads only the part of the project under
 scrutiny, so a target outside it is known to exist (it is in `_pointers`) but is not read further.
 
-This pins down the encoding that `Holds` (Task 1) must follow. Measure the added time on the car right after: the budget for the later tasks depends on it.
+This pins down the encoding that `Holds` (Task 1) must follow.
+
+**Measured (2026-12-23, `scripts/results.js` in the paper repo):** every verdict unchanged. Car (9,497
+elements): check 47.2 → 48.8 s, proof 82.0 → 87.5 s (+7 %), within the 2 and 5 minute limits.
 
 ## Task 1. Define the rule language in Lean
 
