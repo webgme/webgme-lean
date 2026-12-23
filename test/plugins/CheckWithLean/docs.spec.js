@@ -90,6 +90,7 @@ describe('CheckWithLean on the rules in the documentation', function () {
 
     // research/translation-check/plan.md, Task 2: for every rule of the tutorial, the generated Lean is proved to say what the
     // rule means, or the rule uses a form the check does not cover yet. A proof that fails is a mistake of the generator.
+    // Task 3: for those rules, the verdict is also proved of the model as WebGME reports it.
     it('proves that the generated Lean of each tutorial rule says what the rule means', async function () {
         var text = fs.readFileSync(path.join(root, 'docs/constraint-tutorial.md'), 'utf8');
         var rules = text.match(/```constraints\n[\s\S]*?```/g).map(function (block) {
@@ -97,11 +98,21 @@ describe('CheckWithLean on the rules in the documentation', function () {
         }).join('\n');
         var result = await run(rules);
         var file = await fetch(server.getUrl() + '/rest/blob/view/' + result.artifacts[0] + '/evidence.json');
-        var translation = (await file.json()).translation;
+        var evidence = await file.json();
+        var translation = evidence.translation;
         var failed = translation.filter(function (item) { return item.status === 'failed'; });
         assert.deepStrictEqual(failed, []);
         assert(translation.filter(function (item) { return item.status === 'proved'; }).length >= 10,
             JSON.stringify(translation));
+        // Task 3: each of those verdicts is derived again from what the rule means, in the model as WebGME reports it.
+        // Rules that hold start from Check.lean, broken ones from Verdict.lean; both kinds are in the tutorial.
+        assert.deepStrictEqual(evidence.meaning.filter(function (item) { return item.status === 'proved'; }).map(function (item) {
+            return item.constraint;
+        }), translation.filter(function (item) { return item.status === 'proved'; }).map(function (item) {
+            return item.constraint;
+        }), JSON.stringify(evidence.meaning));
+        assert(evidence.meaning.some(function (item) { return /_holds_by_meaning$/.test(item.theorem || ''); }));
+        assert(evidence.meaning.some(function (item) { return /_broken_by_meaning$/.test(item.theorem || ''); }));
     });
 
     it('finds what the README shows', async function () {

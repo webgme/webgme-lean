@@ -154,6 +154,23 @@ define([
      * Each module is rewritten only when its text changes, so Lake reuses Domain.olean while
      * constraints are edited, and both .olean files while only the model changes.
      */
+    // Where `lean -o` puts a generated module, so that Meaning.lean can import it. Lean writes it only for a file
+    // without errors.
+    function compiledPath(leanDir, name) {
+        return path.join(leanDir, '.lake', 'build', 'lib', 'lean', 'Generated', name + '.olean');
+    }
+
+    // `-o` arguments that keep the checked file as a module for runMeaning, after removing an older one.
+    function keepCompiled(program, leanDir, name) {
+        var target = compiledPath(leanDir, name);
+        try {
+            fs.unlinkSync(target);
+        } catch (err) {
+            // There was none.
+        }
+        return program.meaning && program.keepCompiled ? ['-o', target] : [];
+    }
+
     function runIncrementalCheck(program, leanDir) {
         var generatedDir = path.join(leanDir, 'Generated');
         var domainPath = path.join(generatedDir, 'Domain.lean');
@@ -195,7 +212,8 @@ define([
         function checkModel(build) {
             var prefix = build ? 'lake build Generated.Constraints && ' : '';
             // All errors are wanted: each names a rule that is broken. Lean stops after 100 by default.
-            return runCommand(['lake', 'env', 'lean', '-DmaxErrors=0', checkPath], leanDir).then(function (lean) {
+            return runCommand(['lake', 'env', 'lean', '-DmaxErrors=0'].concat(keepCompiled(program, leanDir, 'Check'), [checkPath]),
+                leanDir).then(function (lean) {
                 return Object.assign(result(lean.code,
                     ((build && build.stdout) || '') + (lean.stdout || ''),
                     ((build && build.stderr) || '') + (lean.stderr || ''),
@@ -304,12 +322,47 @@ define([
             return Promise.resolve(null);
         }
         writeIfChanged(verdictPath, source);
-        return runCommand(['lake', 'env', 'lean', '-DmaxErrors=0', verdictPath], leanDir, 300000).then(function (lean) {
+        return runCommand(['lake', 'env', 'lean', '-DmaxErrors=0'].concat(keepCompiled(program, leanDir, 'Verdict'), [verdictPath]),
+            leanDir, 300000).then(function (lean) {
             return {
                 source: source,
                 error: leanCheck.noteProofs({results: results, source: source,
                     log: (lean.stderr || '') + '\n' + (lean.stdout || ''), finished: lean.code === 0 || lean.code === 1})
             };
+        });
+    }
+
+    /**
+     * Task 3 of the translation check: each verdict derived from what the rule means, in the model as WebGME reports
+     * it (leanCheck.meaningModule). Starts from the checked model as a module: Check.lean when it had no errors,
+     * else Verdict.lean, where every verdict is a theorem. Like the verdict proofs, it has a time limit of its own,
+     * and the verdicts stand whatever comes of it.
+     */
+    function runMeaning(program, results, verdict, leanDir) {
+        var verdicts = {};
+        var importName = fs.existsSync(compiledPath(leanDir, 'Check')) ? 'Generated.Check' :
+            verdict && fs.existsSync(compiledPath(leanDir, 'Verdict')) ? 'Generated.Verdict' : null;
+        var module;
+        var meaningPath = path.join(leanDir, 'Generated', 'Meaning.lean');
+        if (!program.meaning || !program.keepCompiled) {
+            return Promise.resolve({results: [], source: ''});
+        }
+        (results.theorems || []).forEach(function (theorem) {
+            if (theorem.kind === 'constraint' && /_holds$/.test(theorem.name)) {
+                verdicts[theorem.name.replace(/_holds$/, '')] = theorem.status === 'proved' ? 'holds' :
+                    theorem.status === 'failed' && importName === 'Generated.Verdict' ? 'broken' : null;
+            }
+        });
+        module = importName ? leanCheck.meaningModule(program, verdicts, importName) : null;
+        if (!module) {
+            return Promise.resolve({results: leanCheck.meaningResults(program, verdicts, null, ''), source: ''});
+        }
+        writeIfChanged(meaningPath, module.source);
+        return runCommand(['lake', 'build', 'WebGMELean.RulesFacts'], leanDir).then(function () {
+            return runCommand(['lake', 'env', 'lean', '-DmaxErrors=0', meaningPath], leanDir, 300000);
+        }).then(function (lean) {
+            var log = (lean.stderr || '') + '\n' + (lean.stdout || '');
+            return {results: leanCheck.meaningResults(program, verdicts, module, log), source: module.source, log: log};
         });
     }
 
@@ -655,10 +708,13 @@ define([
                     types: indexTypes(dsl.typeDefinitions)
                 };
                 program = leanCheck.buildProgram(buildOptions);
+                program.keepCompiled = config.byMeaning !== false;
             } catch (buildErr) {
                 callback(buildErr, self.result);
                 return;
             }
+            var meaningSource = '';
+            var meaningLog = '';
             function runFiles(verdict) {
                 var files = {
                     'constraints.txt': text,
@@ -675,6 +731,10 @@ define([
                 }
                 if (verdict) {
                     files['Verdict.lean'] = verdict.source;
+                }
+                if (meaningSource) {
+                    files['Meaning.lean'] = meaningSource;
+                    files['meaning.log'] = meaningLog;
                 }
                 if (program && program.generalModule) {
                     files['General.lean'] = program.generalModule;
@@ -809,6 +869,9 @@ define([
                     general: lean.general,
                     // Per rule: is its generated Lean proved to say what the rule means (research/translation-check)?
                     translation: lean.translation || [],
+                    // Per rule: is its verdict derived from what the rule means, in the model as WebGME reports it?
+                    meaning: lean.meaning || [],
+                    meaningSeconds: lean.meaningAt ? (lean.meaningAt - lean.provedAt) / 1000 : 0,
                     startedAt: startedAt.toISOString(),
                     seconds: (lean.checkedAt - startedAt.getTime()) / 1000,
                     // Broken rules only: how long the proofs that they are broken took, and what is missing.
@@ -828,7 +891,12 @@ define([
                         Object.assign(lean, {translation: translation, results: theoremsOf(lean), checkedAt: Date.now()});
                         return runVerdict(program, lean.results, outputOf(lean), leanDir);
                     }).then(function (verdict) {
-                        return Object.assign(lean, {verdict: verdict, provedAt: Date.now()});
+                        Object.assign(lean, {verdict: verdict, provedAt: Date.now()});
+                        return lean.modelChecked ? runMeaning(program, lean.results, verdict, leanDir) : {results: [], source: ''};
+                    }).then(function (meaning) {
+                        meaningSource = meaning.source;
+                        meaningLog = meaning.log || '';
+                        return Object.assign(lean, {meaning: meaning.results, meaningAt: Date.now()});
                     });
                 });
             }).then(function (lean) {

@@ -290,8 +290,27 @@ change. `evidence.json` holds the outcome per rule under `translation`: `proved`
 `implies`, `==` and `!=` on attributes, elements and pointers, `null`, `isSet`, `T`, `descendants(T)`,
 `descendants(T, x)`, `unique` and `supported`.
 
-Not yet: proving `X_faithful` for the model at hand (Task 3), after which the verdict is a statement about the raw
-model alone. Until then `X_agrees` says that the translation is right whenever the generated model is.
+After the check, the facts of `X_faithful` are also proved for the model at hand (Task 3), so the verdict becomes a
+statement about the model as WebGME reports it:
+
+- `_raw` is that model as a plain table, written from the described nodes (`model.json`) with WebGME's own names of
+  concepts, attributes and pointers, and `_rawMeta` the metamodel in the same terms. Nothing in them is read from the
+  generated structures.
+- `X_faithful_raw` proves each fact for `_raw`, by a check that the kernel runs over the elements
+  (`lean/WebGMELean/RulesFacts.lean`: lists are compared in order, else sorted; values by `Val.ident`).
+- `X_holds_by_meaning : Holds _rawMeta _raw ... X_rule`, from `X_agrees`, `X_faithful_raw` and the verdict `X_holds`; for a
+  broken rule, `X_broken_by_meaning : ¬ Holds ...` from `X_broken`.
+
+These are in `Meaning.lean`, which imports the checked model: `Check.lean` when it had no errors, else `Verdict.lean`,
+where every verdict is a theorem (the plugin keeps the one it checked as a module, with `lean -o`). `evidence.json`
+holds the outcome per rule under `meaning`: `proved`, with the theorem; `failed`, naming the facts Lean did not accept
+(the raw model and the generated one differ there, which is a generator error); `not covered`; or `not checked`, when
+there was no verdict theorem to start from. The verdict itself does not depend on this step, and the option
+"Derive verdicts from the rules' meaning" (`byMeaning`) turns it off.
+
+What is still trusted: that `model.json` is what WebGME holds (the reading of WebGME, Task 4), the rule parser
+(Task 5), and `Rules.lean` as the definition of what a rule means. A fact about a decimal attribute is not proved,
+since Lean cannot decide equality of floating-point numbers; such a rule reports `failed`.
 
 ## Checking constraints only
 

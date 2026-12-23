@@ -33,6 +33,31 @@ function agree(program, change) {
     return leanCheck.agreeResults(program, run.stdout);
 }
 
+// Task 3: the program, then each covered rule's verdict derived from what the rule means (leanCheck.meaningModule), in one
+// file. `verdicts` names the rules that hold and those that are broken; for a broken one the file proves `X_broken`.
+// `change` may plant a difference in the raw model.
+function meaning(program, verdicts, change) {
+    var ns = program.namespace;
+    var module = leanCheck.meaningModule(program, verdicts, 'Generated.Check');
+    var head = module.source.split('namespace ' + ns + '\n\n')[0] + 'namespace ' + ns + '\n\n';
+    var body = module.source.slice(head.length).replace(new RegExp('\nend ' + ns + '\n$'), '');
+    var broken = Object.keys(verdicts).filter(function (name) { return verdicts[name] === 'broken'; }).map(function (name) {
+        return 'theorem ' + name + '_broken : ¬ ' + name + ' checkedModel := by decide +kernel';
+    }).join('\n');
+    var before = 'import WebGMELean.RulesFacts\n' + program.source.replace(new RegExp('end ' + ns + '\n$'), '') + '\n' + broken +
+        '\n';
+    var source = before + (change ? change(body) : body) + '\nend ' + ns + '\n';
+    var shift = before.split('\n').length - head.split('\n').length;
+    var file = path.join(os.tmpdir(), 'webgme-lean-meaning-' + process.pid + '-' + (runs++) + '.lean');
+    var run;
+    fs.writeFileSync(file, source);
+    run = spawnSync('lake', ['env', 'lean', file], {cwd: LEAN_DIR, encoding: 'utf8'});
+    fs.unlinkSync(file);
+    return leanCheck.meaningResults(program, verdicts, {facts: module.facts.map(function (fact) {
+        return Object.assign({}, fact, {line: fact.line + shift});
+    })}, run.stdout);
+}
+
 function statusOf(results) {
     var found = {};
     results.forEach(function (item) {
@@ -105,7 +130,9 @@ function argument() {
     var dsl = leanFix.generateDomainDSL({name: 'Support', rootType: 'Case', nodes: leanCheck.metamodelNodes(language)});
     var types = {};
     function node(id, metaType, pointers, attributes) {
-        return {id: id, name: id.split('/').pop(), metaType: metaType, attributes: attributes || {}, sets: {},
+        // As the plugin describes a node: `name` is also among the attributes.
+        return {id: id, name: id.split('/').pop(), metaType: metaType,
+            attributes: Object.assign({name: id.split('/').pop()}, attributes), sets: {},
             pointers: pointers || {}, children: []};
     }
     var nodes = [node('/a/c1', 'Claim', {}, {code: 'A', level: 1}), node('/a/c2', 'Claim'), node('/a/e1', 'Evidence'),
@@ -172,5 +199,61 @@ describe('the translation check (X_agrees)', function () {
         assert.strictEqual(found.Backed, 'failed');
         assert.strictEqual(found.BackedDirectly, 'failed');
         assert.strictEqual(found.NamesUnique, 'proved');
+    });
+});
+
+describe('verdicts derived from what the rules mean (X_holds_by_meaning)', function () {
+    this.timeout(300000);
+
+    before(function () {
+        var built = spawnSync('lake', ['build', 'WebGMELean.RulesFacts'], {cwd: LEAN_DIR, encoding: 'utf8'});
+        if (built.error) {
+            this.skip();
+        }
+        assert.strictEqual(built.status, 0, built.stdout + built.stderr);
+    });
+
+    function holding(program) {
+        var verdicts = {};
+        program.agreements.forEach(function (item) { verdicts[item.name] = 'holds'; });
+        return verdicts;
+    }
+
+    it('derives every covered verdict of the statechart example from the model as WebGME reports it', function () {
+        var program = statechart();
+        var found = statusOf(meaning(program, holding(program)));
+        program.agreements.forEach(function (item) {
+            assert.strictEqual(found[item.name], item.covered ? 'proved' : 'not covered', item.name);
+        });
+    });
+
+    it('refuses when the raw model and the generated one differ: an attribute, a pointer, a node', function () {
+        var program = statechart();
+        var renamed = meaning(program, holding(program), function (body) {
+            return body.replace('[("name", (.str "Green"))]', '[("name", (.str "Yellow"))]');
+        });
+        var redirected = statusOf(meaning(program, holding(program), function (body) {
+            // RedToGreen leads to Yellow instead.
+            return body.replace('[("dst", (.node 0x2f726f6f742f677265656e)), ("src", (.node 0x2f726f6f742f696e6974))]',
+                '[("dst", (.node 0x2f726f6f742f79656c6c6f77)), ("src", (.node 0x2f726f6f742f696e6974))]');
+        }));
+        var dropped = statusOf(meaning(program, holding(program), function (body) {
+            return body.replace(', 0x2f726f6f742f7472616e7333]', ']');
+        }));
+        assert.strictEqual(statusOf(renamed).UniqueStateNames, 'failed');
+        assert.match(renamed.filter(function (item) { return item.constraint === 'UniqueStateNames'; })[0].reason, /_f1/);
+        assert.strictEqual(statusOf(renamed).InitialStateExists, 'proved');
+        assert.strictEqual(redirected.StatesEntered, 'failed');
+        assert.strictEqual(redirected.TransitionHasTarget, 'proved');
+        assert.strictEqual(dropped.TransitionHasSource, 'failed');
+        assert.strictEqual(dropped.InitialStateExists, 'proved');
+    });
+
+    it('derives supported(...) and unique, holding and broken, for a safety argument', function () {
+        var program = argument();
+        var verdicts = {Backed: 'broken', BackedDirectly: 'broken', NamesUnique: 'holds', LinksSet: 'holds', SomeOpen: 'holds',
+            Leveled: 'broken'};
+        assert.deepStrictEqual(statusOf(meaning(program, verdicts)), {Backed: 'proved', BackedDirectly: 'proved',
+            NamesUnique: 'proved', Coded: 'not covered', LinksSet: 'proved', SomeOpen: 'proved', Leveled: 'proved'});
     });
 });

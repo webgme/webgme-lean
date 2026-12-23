@@ -5,3 +5,4 @@ import WebGMELean.Network
 import WebGMELean.Reach
 import WebGMELean.Rules
 import WebGMELean.RulesAgree
+import WebGMELean.RulesFacts

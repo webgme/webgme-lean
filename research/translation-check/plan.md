@@ -218,6 +218,36 @@ this, derive `X_holds_by_meaning` or `X_broken_by_meaning` and report these as t
 (`notes/Results.md` in the paper repo), against limits of 2 and 5 minutes. `Faithful` is work of the
 same kind as `_kids_faithful`; measure on the car before committing to it for every run.
 
+**Done, first wave (2026-12-23).** As planned, with these choices:
+
+- `_raw` is a `_Tree` of `Rules.RawNode` (concept chain, children, attributes, pointers, by WebGME's names) written
+  from the described nodes; `_rawMeta` the same for the concepts that nodes have. `lean/WebGMELean/RulesFacts.lean`
+  holds the table and the checks.
+- Each fact of `X_faithful` is proved by one `decide +kernel` over the whole list, not in blocks of 64: the checks are
+  linear. Collections are compared as lists first (`sameCheck`), so `Rules.below` now walks parent first, as the
+  generated `_subtree` does; the nodes are the same, so no rule changes meaning. Sorting is the fallback (children of a
+  concept with subconcepts come by host type). A quadratic check, and sorting with fuel, took 38 GB at 2,000 to
+  10,000 nodes in the kernel; they are not used. Values: `Val.ident` (no decidable equality on `Float`, so a fact
+  about a decimal stays unproved and the rule reports `failed`).
+- `Meaning.lean` imports the checked model instead of checking it again: the plugin compiles `Check.lean` (or,
+  when something is broken, `Verdict.lean`) with `lean -o`; Lean writes the module only when the file has no errors.
+  It proves `X_faithful_raw`, then `X_holds_by_meaning` or `X_broken_by_meaning`. `evidence.json` has `meaning` per rule
+  and `meaningSeconds`; the run record keeps `Meaning.lean` and `meaning.log`. Option `byMeaning` (on by default) turns
+  it off; it runs after the verdict, with a time limit of its own (5 minutes).
+- Also fixed: reading `#print axioms` now joins the lines Lean wraps (`axiomsOf`), also for `translation`. It changed
+  no reported result.
+
+Tests: `test/common/agree.spec.js` (the statechart example, all covered rules; a safety argument with `supported`
+holding and broken; planted differences between the raw model and the generated one, an attribute, a redirected
+pointer and a dropped node, are each refused), and the tutorial rules through the plugin (`docs.spec.js`: rules that
+hold and rules that are broken).
+
+**Measured (2026-12-23), `node scripts/results.js` in the paper repo:** 89 verdicts derived from the meaning, none
+failed, the other 50 not covered. Verdicts and check times unchanged. Extra time: under 7 s on BlueROV2 and the
+standard library, 121 s on the car (check 49 s, proof of broken 96 s); the whole script 13:24 instead of 8:35, peak
+12.4 GB as before. Next for the car: the time goes to importing and elaborating the model and the raw table; measure
+before optimizing.
+
 ## Task 4. Check the reading of WebGME
 
 Task 3 depends on this: without an independent reader, a mistake in `model.json` would reach both
@@ -264,7 +294,7 @@ runs with networking stubbed to fail. Rules drafted through `src/common/leanDraf
 |---|---|---|
 | now | Task 0, timing on the car | the pointer encoding is proved per run |
 | by ~Jan 8 | Task 1 wave 1, Task 2 with its exit test on the case studies | per rule, whether its translation was proved |
-| if time allows | Task 3 on BlueROV2 and the car | verdicts derived from the rule's meaning |
+| done 2026-12-23 | Task 3 on BlueROV2 and the car | verdicts derived from the rule's meaning |
 | after | waves 2–3, Task 4, Task 5, LLM test | future work |
 
 The paper claims only what has run on the case studies by the deadline, worded per rule as above.

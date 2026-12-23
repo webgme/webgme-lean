@@ -24,6 +24,10 @@ First release, to become 0.1.0.
   generated proposition holds exactly when the rule does, for every model with those facts. `evidence.json` reports it per
   rule under `translation`. `Rules.lean` now reads a link of `supported(...)` that leads nowhere as the generator does: it
   supports nothing. `unique` is in the rule language as data.
+- Verdicts derived from what the rule means (translation check, Task 3): after the check, `Meaning.lean` proves each covered
+  rule's facts about the model as WebGME reports it (`_raw`, a plain table from `model.json`) and from them
+  `X_holds_by_meaning` or `X_broken_by_meaning`. `evidence.json` reports it per rule under `meaning`; the option `byMeaning`
+  turns it off. `Rules.below` lists nodes parent first, as the generated model does (same nodes, so no rule changes meaning).
 - `_ptr_faithful_N`: on every run, Lean proves that each typed pointer field agrees with the pointer recorded in `_pointers`. A
   failed self-check of the generator is now a tool error with no verdict.
 - The *ConstraintManager* tab for writing and checking rules, and the CheckWithLean plugin for scripts.

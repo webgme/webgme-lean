@@ -2822,16 +2822,33 @@
 
     function agreeContext(types, scopeType) {
         return {types: types, scopeType: scopeType, env: {model: 'checked', vars: {}}, binders: [], facts: [], factKeys: {},
-            hyps: 0, inv: false};
+            checks: [], hyps: 0, inv: false};
     }
 
     function envList(ctx) {
         return '[' + ctx.binders.map(function (binder) { return binder.lean + '._id.key'; }).concat('checked._id.key').join(', ') + ']';
     }
 
+    // How Task 3 proves a fact for one model: the kernel decides `check` for every element of the binders, and
+    // `lemma` turns that into the fact. Without a check, the fact itself is decided.
+    function valueFact(left, right) {
+        return {statement: left + ' = ' + right, lemma: RULES + 'Val.ident_sound',
+            check: RULES + 'Val.ident (' + left + ') (' + right + ')'};
+    }
+
+    function sameFact(raw, typed) {
+        return {statement: RULES + 'SameNodes (' + raw + ') (' + typed + ') = true', lemma: RULES + 'same_of_check',
+            check: RULES + 'sameCheck (' + raw + ') (' + typed + ')'};
+    }
+
+    function nodupFact(list) {
+        return {statement: '(' + list + ').Nodup', lemma: RULES + 'nodup_of_check', check: RULES + 'nodupCheck (' + list + ')'};
+    }
+
     // A fact for X_faithful, for every element of the binders it names (outermost first). Returns how the
     // proof refers to it.
-    function agreeFact(ctx, over, statement) {
+    function agreeFact(ctx, over, fact) {
+        var statement = typeof fact === 'string' ? fact : fact.statement;
         var text = over.map(function (binder) {
             return '∀ ' + binder.lean + ' ∈ ' + binder.list + ', ';
         }).join('') + statement;
@@ -2840,6 +2857,8 @@
             name = '_f' + ctx.facts.length;
             ctx.factKeys[text] = name;
             ctx.facts.push('  ' + name + ' : ' + text);
+            ctx.checks.push({over: over.map(function (binder) { return {lean: binder.lean, list: binder.list, hyp: binder.hyp}; }),
+                lemma: typeof fact === 'string' ? null : fact.lemma, check: typeof fact === 'string' ? null : fact.check});
         }
         return '(_rf.' + name + over.map(function (binder) { return ' ' + binder.lean + ' ' + binder.hyp; }).join('') + ')';
     }
@@ -2918,16 +2937,16 @@
             }
             var enc = encoding(kind);
             return {proof: '(' + RULES + 'ev_attr (' + RULES + 'ev_var rfl) ' + agreeFact(ctx, binder.over,
-                RULES + 'attrOf _rM _rm ' + binder.lean + '._id.key ' + leanString(expr.name) + ' = ' + enc.enc + ' ' +
-                binder.lean + '.' + leanIdent(expr.name)) + ')', enc: enc};
+                valueFact(RULES + 'attrOf _rM _rm ' + binder.lean + '._id.key ' + leanString(expr.name), enc.enc + ' ' +
+                binder.lean + '.' + leanIdent(expr.name))) + ')', enc: enc};
         }
         if (expr.k === 'ptr' && binder) {
             kind = pointerKind(binder.typeName, expr.name, ctx.types);
             var penc = encoding(kind);
             return {proof: '(' + RULES + 'ev_ptr (' + RULES + 'ev_var rfl) ' + agreeFact(ctx, binder.over,
-                RULES + 'target _rM _rm ' + binder.lean + '._id.key ' + leanString(expr.name) + ' = ' + RULES + 'Val.opt (' +
+                valueFact(RULES + 'target _rM _rm ' + binder.lean + '._id.key ' + leanString(expr.name), RULES + 'Val.opt (' +
                 binder.lean + '.' + leanIdent(expr.name) + '.map fun _y => .node ' + (kind === 'ids' ? '_y.key' : '_y._id.key') +
-                ')') + ')', enc: penc};
+                ')')) + ')', enc: penc};
         }
         return notCovered(expr.k === 'attr' || expr.k === 'ptr' ? 'reading through a pointer' : describeForm(expr));
     }
@@ -2986,16 +3005,16 @@
             notCovered('`' + expr.q + '`');
         }
         if (expr.within === 'children') {
-            coll = '(' + RULES + 'same_children rfl ' + agreeFact(ctx, [], RULES + 'SameNodes (' + RULES + 'childrenOf _rm ' +
-                leanString(expr.domain) + ' checked._id.key) ((' + domain.list + ').map ' + key + ') = true') + ')';
+            coll = '(' + RULES + 'same_children rfl ' + agreeFact(ctx, [], sameFact(RULES + 'childrenOf _rm ' +
+                leanString(expr.domain) + ' checked._id.key', '(' + domain.list + ').map ' + key)) + ')';
         } else if (expr.within === 'descendants') {
             below = expr.below ? binderOf(ctx, {k: 'name', name: expr.below}) : null;
             if (expr.below && !below) {
                 notCovered('descendants below a name that is not a variable');
             }
-            coll = '(' + RULES + 'same_descendants rfl ' + agreeFact(ctx, below ? below.over : [], RULES + 'SameNodes (' + RULES +
+            coll = '(' + RULES + 'same_descendants rfl ' + agreeFact(ctx, below ? below.over : [], sameFact(RULES +
                 'descendantsOf _rm _rd ' + leanString(expr.domain) + ' ' + (below ? below.lean : 'checked') +
-                '._id.key) ((' + domain.list + ').map ' + key + ') = true') + ')';
+                '._id.key', '(' + domain.list + ').map ' + key)) + ')';
         } else {
             notCovered('a quantifier over a collection other than T or descendants(T)');
         }
@@ -3042,19 +3061,18 @@
         var coll;
         var item = {lean: '_x', list: list, hyp: '_rhx'};
         if (arg.k === 'name') {
-            coll = '(' + RULES + 'same_children rfl ' + agreeFact(ctx, [], RULES + 'SameNodes (' + RULES + 'childrenOf _rm ' +
-                leanString(arg.name) + ' checked._id.key) (' + list + '.map ' + key + ') = true') + ')';
+            coll = '(' + RULES + 'same_children rfl ' + agreeFact(ctx, [], sameFact(RULES + 'childrenOf _rm ' +
+                leanString(arg.name) + ' checked._id.key', list + '.map ' + key)) + ')';
         } else if (descendantsBelow(arg)) {
             return notCovered('unique over descendants(T, x)');
         } else {
-            coll = '(' + RULES + 'same_descendants rfl ' + agreeFact(ctx, [], RULES + 'SameNodes (' + RULES +
-                'descendantsOf _rm _rd ' + leanString(descendantsArg(arg)) + ' checked._id.key) (' + list + '.map ' + key +
-                ') = true') + ')';
+            coll = '(' + RULES + 'same_descendants rfl ' + agreeFact(ctx, [], sameFact(RULES +
+                'descendantsOf _rm _rd ' + leanString(descendantsArg(arg)) + ' checked._id.key', list + '.map ' + key)) + ')';
         }
         return '(' + RULES + 'ag_unique ' + key + ' (fun _e : ' + leanIdent(elementType) + ' => _e.' + leanIdent(attrName) + ') ' +
-            enc.enc + ' ' + enc.eqLaw + ' ' + coll + ' ' + agreeFact(ctx, [], '(' + list + '.map ' + key + ').Nodup') + ' ' +
-            '(fun _x _rhx => ' + agreeFact(ctx, [item], RULES + 'attrOf _rM _rm _x._id.key ' + leanString(attrName) + ' = ' +
-            enc.enc + ' _x.' + leanIdent(attrName)) + '))';
+            enc.enc + ' ' + enc.eqLaw + ' ' + coll + ' ' + agreeFact(ctx, [], nodupFact(list + '.map ' + key)) + ' ' +
+            '(fun _x _rhx => ' + agreeFact(ctx, [item], valueFact(RULES + 'attrOf _rM _rm _x._id.key ' + leanString(attrName),
+            enc.enc + ' _x.' + leanIdent(attrName))) + '))';
     }
 
     function agreeSupported(expr, ctx) {
@@ -3073,8 +3091,8 @@
                 type: leanIdent(concept)};
         }
         function same(concept, part) {
-            return agreeFact(ctx, [], RULES + 'SameNodes (' + RULES + 'descendantsOf _rm _rd ' + leanString(concept) +
-                ' checked._id.key) (' + part.list + '.map ' + part.key + ') = true');
+            return agreeFact(ctx, [], sameFact(RULES + 'descendantsOf _rm _rd ' + leanString(concept) +
+                ' checked._id.key', part.list + '.map ' + part.key));
         }
         var conn = all(parts.connection);
         var evidence = all(parts.evidence);
@@ -3254,6 +3272,8 @@
             name: constraint.name,
             covered: true,
             theorem: constraint.name + '_agrees',
+            checks: ctx.checks,
+            inv: ctx.inv,
             source: [
                 '/-- What ' + name + '_agrees needs of a model: it has the same elements, values and links as the generated one, ' +
                     'where the rule reads them. -/',
@@ -3277,6 +3297,238 @@
 
     function agreeProof(expr, ctx) {
         return agreeProp(expr, ctx);
+    }
+
+    // ---- Task 3: the model as WebGME reports it, and each rule's facts proved for it ----
+
+    // An attribute value as a `Val`, read by the attribute's type in the META. A value that is not given is unset.
+    function rawValue(value, leanType) {
+        var number;
+        if (value === null) {
+            return '.null';
+        }
+        if (value === undefined) {
+            return null;
+        }
+        if (leanType === 'Bool' || (!leanType && typeof value === 'boolean')) {
+            return '(.bool ' + (value === true || value === 'true' ? 'true' : 'false') + ')';
+        }
+        if (leanType === 'Int' || leanType === 'Float' || (!leanType && typeof value === 'number')) {
+            if (value === '') {
+                return null;
+            }
+            number = Number(value);
+            if (!isFinite(number)) {
+                return null;
+            }
+            if (leanType === 'Int' || (!leanType && Number.isInteger(number))) {
+                return Number.isInteger(number) ? '(.int (' + number + '))' : null;
+            }
+            return '(.num (' + String(number) + '))';
+        }
+        return '(.str ' + leanString(String(value)) + ')';
+    }
+
+    function rawDefault(leanType) {
+        return {Int: '(.int 0)', Float: '(.num 0)', Bool: '(.bool false)'}[leanType] || '(.str "")';
+    }
+
+    // The concepts a concept is: its bases and mixins, as META rules read them.
+    function conceptsOf(types, name) {
+        var found = [];
+        var queue = [name];
+        var current;
+        while (queue.length) {
+            current = queue.shift();
+            if (!current || found.indexOf(current) !== -1 || !types[current]) {
+                continue;
+            }
+            found.push(current);
+            queue.push(types[current].baseType);
+            (types[current].mixins || []).forEach(function (mixin) { queue.push(mixin); });
+        }
+        return found.slice(1);
+    }
+
+    // `_raw` and `_rawMeta`: the nodes as WebGME reports them (model.json), keyed by path, with WebGME's names of
+    // concepts, attributes and pointers. Nothing here is read from the generated structures. A concept no node has
+    // is left out of `_rawMeta`, which would read it as allowing any target; no question about it is asked.
+    function emitRaw(nodes, types) {
+        // `Meta` is asked only about the concepts of nodes: a target outside the checked part is not read.
+        var typeNames = Object.keys(types).filter(function (name) {
+            return nodes.some(function (node) { return node.metaType === name; });
+        }).sort();
+        function pair(name, value) {
+            return '(' + leanString(name) + ', ' + value + ')';
+        }
+        function attributeTypes(metaType) {
+            var found = {name: 'String'};
+            inherited(types, metaType, 'attributes').forEach(function (attribute) {
+                found[attribute.name] = attribute.leanType || 'String';
+            });
+            return found;
+        }
+        var tree = treeDef('_rawTree', RULES + 'RawNode', nodes.map(function (node) {
+            var kinds = attributeTypes(node.metaType);
+            var attrs = Object.keys(node.attributes || {}).sort().map(function (name) {
+                var value = rawValue(node.attributes[name], kinds[name]);
+                return value === null ? null : pair(name, value);
+            }).filter(Boolean);
+            var ptrs = Object.keys(node.pointers || {}).sort().filter(function (name) {
+                return node.pointers[name] !== undefined;
+            }).map(function (name) {
+                var target = node.pointers[name];
+                return pair(name, target === null ? '.null' : '(.node ' + idNumber(target) + ')');
+            });
+            return [idKey(node), '⟨' + listTerm(typeChain(types, node.metaType).map(leanString)) + ', ' +
+                listTerm((node.children || []).map(idNumber)) + ', ' + listTerm(attrs) + ', ' + listTerm(ptrs) + '⟩'];
+        }));
+        return [
+            '/-! The checked part of the project as WebGME reports it, for `WebGMELean.Rules`. -/',
+            '',
+            tree + 'def _raw : ' + RULES + 'Model := ' + RULES + 'table _rawTree.find',
+            '',
+            'def _rawMeta : ' + RULES + 'Meta := ' + RULES + 'metaOf',
+            '  ' + listTerm(typeNames.map(function (name) {
+                return pair(name, listTerm(conceptsOf(types, name).map(leanString)));
+            })),
+            '  ' + listTerm(typeNames.map(function (name) {
+                return pair(name, listTerm(inherited(types, name, 'pointers').map(function (pointer) {
+                    return pair(pointer.name, listTerm((pointer.targetTypes || []).map(leanString)));
+                })));
+            })),
+            '  ' + listTerm(typeNames.map(function (name) {
+                return pair(name, listTerm(inherited(types, name, 'attributes').map(function (attribute) {
+                    return pair(attribute.name, rawDefault(attribute.leanType));
+                })));
+            })),
+            ''
+        ].join('\n');
+    }
+
+    // A fact's text, said of the checked model and the raw one instead of the parameters of X_faithful. String
+    // literals are left alone.
+    function forModel(text, depth, inverse) {
+        return text.split(/("(?:[^"\\]|\\.)*")/).map(function (part, i) {
+            return i % 2 ? part : part.replace(/(^|[^.\w])checked\b/g, '$1checkedModel').replace(/\b_rM\b/g, '_rawMeta')
+                .replace(/\b_rm\b/g, '_raw').replace(/\b_rd\b/g, depth).replace(/\b_rinv\b/g, inverse);
+        }).join('');
+    }
+
+    // The proof of one fact for this model: the kernel runs its check over every element of its binders.
+    function factProof(item, depth, inverse) {
+        var all;
+        if (!item.lemma) {
+            return 'by decide +kernel';
+        }
+        if (!item.over.length) {
+            return item.lemma + ' (by decide +kernel)';
+        }
+        all = item.over.reduceRight(function (body, binder) {
+            return '(' + forModel(binder.list, depth, inverse) + ').all fun ' + binder.lean + ' => ' + body;
+        }, forModel(item.check, depth, inverse));
+        return 'fun ' + item.over.map(function (binder) { return binder.lean + ' ' + binder.hyp; }).join(' ') + ' => ' +
+            item.lemma + ' ' + item.over.reduce(function (inner, binder) {
+                return '(List.all_eq_true.mp ' + inner + ' ' + binder.lean + ' ' + binder.hyp + ')';
+            }, '(by decide +kernel : (' + all + ') = true)');
+    }
+
+    /**
+     * Task 3 of the translation check: the rule's verdict, derived from what the rule means. Imports the checked
+     * model (`importName`, compiled from Check.lean or Verdict.lean) and proves, for each covered rule with a
+     * verdict, the facts of `X_faithful` about the raw model; with `X_agrees` and the verdict, that gives
+     * `X_holds_by_meaning` (or `X_broken_by_meaning`): `Rules.Holds` (or its negation) of the rule as data, in the
+     * model as WebGME reports it.
+     *
+     * @param {object} program - from buildProgram
+     * @param {object} verdicts - rule name to 'holds' or 'broken', for the rules whose verdict theorem the module has
+     * @param {string} importName - the module with the model and the verdict theorems
+     * @returns {{source: string, facts: Array}} the module, and the line of each fact's proof
+     */
+    function meaningModule(program, verdicts, importName) {
+        var items = (program.meaning && program.meaning.rules || []).filter(function (item) {
+            return verdicts[item.name] === 'holds' || verdicts[item.name] === 'broken';
+        });
+        var lines;
+        var facts = [];
+        if (!items.length) {
+            return null;
+        }
+        lines = ['import WebGMELean.RulesFacts', 'import ' + importName, '', 'namespace ' + program.namespace, '',
+            'set_option maxRecDepth 100000', 'set_option maxHeartbeats 0', ''].concat(AGREE_PRELUDE);
+        items.forEach(function (item) {
+            lines = lines.concat(item.source.split('\n'));
+        });
+        lines = lines.concat(program.meaning.raw.split('\n'));
+        items.forEach(function (item) {
+            var depth = program.meaning.depth;
+            var inverse = '(fun _i => (_fco _i)._id.key)';
+            var args = '_rawMeta _raw ' + depth + (item.inv ? ' ' + inverse : '') + ' checkedModel';
+            var agrees = leanIdent(item.name + '_agrees');
+            var holds = RULES + 'Holds _rawMeta _raw ' + depth + ' [checkedModel._id.key] ' + leanIdent(item.name + '_rule');
+            lines.push('theorem ' + leanIdent(item.name + '_faithful_raw') + ' : ' + leanIdent(item.name + '_faithful') + ' ' +
+                args + ' := ⟨');
+            if (!item.checks.length) {
+                lines.push('  trivial');
+            }
+            item.checks.forEach(function (check, i) {
+                facts.push({constraint: item.name, fact: '_f' + i, line: lines.length + 1});
+                lines.push('  ' + factProof(check, depth, inverse) + (i + 1 < item.checks.length ? ',' : ''));
+            });
+            lines.push('⟩', '');
+            if (verdicts[item.name] === 'holds') {
+                lines.push('theorem ' + leanIdent(item.name + '_holds_by_meaning') + ' : ' + holds + ' :=');
+                lines.push('  (' + agrees + ' ' + args + ' ' + leanIdent(item.name + '_faithful_raw') + ').mp ' +
+                    leanIdent(item.name + '_holds'));
+                lines.push('#print axioms ' + leanIdent(item.name + '_holds_by_meaning'));
+            } else {
+                lines.push('theorem ' + leanIdent(item.name + '_broken_by_meaning') + ' : ¬ ' + holds + ' :=');
+                lines.push('  fun _h => ' + leanIdent(item.name + '_broken') + ' ((' + agrees + ' ' + args + ' ' +
+                    leanIdent(item.name + '_faithful_raw') + ').mpr _h)');
+                lines.push('#print axioms ' + leanIdent(item.name + '_broken_by_meaning'));
+            }
+            lines.push('');
+        });
+        lines.push('end ' + program.namespace, '');
+        return {source: lines.join('\n'), facts: facts};
+    }
+
+    /**
+     * Per rule, whether its verdict was derived from what the rule means (meaningModule): `proved`, with the theorem;
+     * `failed`, with the facts about the raw model that Lean did not accept; `not covered`, when the translation
+     * check does not cover the rule; or `not checked`, when there was no verdict theorem to start from.
+     */
+    function meaningResults(program, verdicts, module, log) {
+        var lines = String(log || '').split('\n');
+        var failedLines = {};
+        lines.forEach(function (line) {
+            var match = /:(\d+):\d+: error/.exec(line);
+            if (match) {
+                failedLines[Number(match[1])] = true;
+            }
+        });
+        return (program.agreements || []).map(function (item) {
+            var theorem;
+            var said;
+            var failed;
+            if (!item.covered) {
+                return {constraint: item.name, status: 'not covered', reason: item.reason};
+            }
+            if (!module || (verdicts[item.name] !== 'holds' && verdicts[item.name] !== 'broken')) {
+                return {constraint: item.name, status: 'not checked', reason: 'no verdict theorem to start from'};
+            }
+            theorem = item.name + (verdicts[item.name] === 'holds' ? '_holds_by_meaning' : '_broken_by_meaning');
+            said = axiomsOf(log, theorem);
+            if (said && !said.length) {
+                return {constraint: item.name, status: 'proved', theorem: theorem};
+            }
+            failed = module.facts.filter(function (fact) {
+                return fact.constraint === item.name && failedLines[fact.line];
+            }).map(function (fact) { return fact.fact; });
+            return {constraint: item.name, status: 'failed', theorem: theorem, reason: failed.length ?
+                'Lean did not accept ' + failed.join(', ') + ' of ' + item.name + '_faithful about the raw model.' :
+                'Lean did not accept ' + theorem + '.'};
+        });
     }
 
     // `_NodeId` is a structure around its number: equal ids have equal numbers, and `==` compares the numbers.
@@ -3511,6 +3763,14 @@
             agreements: agreements.map(function (item) {
                 return {name: item.name, covered: item.covered, theorem: item.theorem || null, reason: item.reason || null};
             }),
+            // Task 3: the raw model, and per covered rule what meaningModule needs.
+            meaning: agreements.some(function (item) { return item.covered; }) ? {
+                raw: emitRaw(nodes, types),
+                depth: descendantsUsed && descendantsUsed.length ? '_depth' : '0',
+                rules: agreements.filter(function (item) { return item.covered; }).map(function (item) {
+                    return {name: item.name, source: item.source, checks: item.checks, inv: item.inv};
+                })
+            } : null,
             agreeModule: agreements.some(function (item) { return item.covered; }) ? 'import WebGMELean.RulesAgree\nimport ' +
                 constraintsImport + '\n\nnamespace ' + namespace + '\n\n' + AGREE_PRELUDE.join('\n') + '\n' +
                 agreements.filter(function (item) { return item.covered; }).map(function (item) { return item.source; }).join('\n') +
@@ -4239,16 +4499,14 @@
      * check does not cover yet (with the reason).
      */
     function agreeResults(program, log) {
-        var lines = String(log || '').split('\n');
         return (program.agreements || []).map(function (item) {
-            var said;
+            var extra;
             if (!item.covered) {
                 return {constraint: item.name, status: 'not covered', reason: item.reason};
             }
-            said = lines.filter(function (line) {
-                return line.indexOf('\'' + program.namespace + '.' + item.theorem + '\' ') !== -1;
-            }).join(' ');
-            return said && said.indexOf('sorryAx') === -1 ?
+            // Lean breaks a long list of axioms over several lines.
+            extra = axiomsOf(log, item.theorem);
+            return extra && !extra.length ?
                 {constraint: item.name, status: 'proved', theorem: item.theorem} :
                 {constraint: item.name, status: 'failed', theorem: item.theorem, reason: 'Lean did not accept ' + item.theorem + '.'};
         });
@@ -4336,6 +4594,8 @@
         constraintSections: constraintSections,
         generalResults: generalResults,
         agreeResults: agreeResults,
+        meaningModule: meaningModule,
+        meaningResults: meaningResults,
         theoremResults: theoremResults,
         verdictModule: verdictModule,
         noteProofs: noteProofs,

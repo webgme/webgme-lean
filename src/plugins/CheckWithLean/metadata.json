@@ -37,6 +37,14 @@
       "readOnly": false
     },
     {
+      "name": "byMeaning",
+      "displayName": "Derive verdicts from the rules' meaning",
+      "description": "After the check, prove each covered rule's verdict again from what the rule means (WebGMELean.Rules), in the model as WebGME reports it. Takes extra time; the verdicts do not depend on it.",
+      "value": true,
+      "valueType": "boolean",
+      "readOnly": false
+    },
+    {
       "name": "generateOnly",
       "displayName": "Generate only",
       "description": "Report the hash of the generated Lean input without running Lean. The evidence store uses it to find an earlier result for the same input.",

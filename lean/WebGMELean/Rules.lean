@@ -253,12 +253,11 @@ def inModel (n : Nat) : Bool := !(chain m n).isEmpty
 /-- The node is an element of concept `t`: its concept or one of its bases. -/
 def instOf (t : String) (n : Nat) : Bool := (chain m n).contains t
 
-/-- The nodes below `n`, down to `depth` levels. -/
+/-- The nodes below `n`, down to `depth` levels, each parent before its children (the order does not change what a
+rule means; it is the generated model's order, so the two can be compared as lists). -/
 def below : Nat → Nat → List Nat
   | 0, _ => []
-  | depth + 1, n =>
-    let kids := (m (.kids n)).list
-    kids ++ kids.flatMap (below depth)
+  | depth + 1, n => (m (.kids n)).list.flatMap fun k => k :: below depth k
 
 /-- An attribute's value; unset reads as the default. -/
 def attrOf (n : Nat) (a : String) : Val :=
