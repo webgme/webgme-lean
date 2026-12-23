@@ -2727,11 +2727,11 @@
             return '(.not ' + ruleData(expr.expr, vars) + ')';
         }
         if (expr.k === 'quant') {
-            if (expr.q !== 'forall' && expr.q !== 'exists') {
+            if (expr.q !== 'forall' && expr.q !== 'exists' && expr.q !== 'one') {
                 notCovered('`' + expr.q + '`');
             }
             inner = [expr.variable].concat(vars);
-            return '(' + (expr.q === 'forall' ? '.all ' : '.any ') + ruleColl(expr.within, expr.domain, expr.below, vars) +
+            return '(' + {forall: '.all ', exists: '.any ', one: '.one '}[expr.q] + ruleColl(expr.within, expr.domain, expr.below, vars) +
                 ' ' + (expr.condition ? ruleData(expr.condition, inner) : '(.lit true)') + ' ' + ruleData(expr.body, inner) + ')';
         }
         if (expr.k === 'bin' && (expr.op === 'and' || expr.op === 'or' || expr.op === 'implies')) {
@@ -2749,6 +2749,13 @@
                 inner = '(.eq ' + ruleTerm(expr.left, vars) + ' ' + ruleTerm(expr.right, vars) + ')';
             }
             return expr.op === '==' ? inner : '(.not ' + inner + ')';
+        }
+        if (expr.k === 'bin' && expr.op === 'in') {
+            if (expr.right.k !== 'set' || !expr.right.index || expr.right.index.k !== 'str') {
+                notCovered('`in` with something other than a set');
+            }
+            return '(.inSet ' + ruleTerm(expr.left, vars) + ' ' + ruleTerm(expr.right.expr, vars) + ' ' +
+                leanString(expr.right.index.v) + ')';
         }
         if (expr.k === 'call' && expr.name === 'isSet' && expr.args.length === 1 && expr.args[0].k === 'ptr') {
             return '(.isSet ' + ruleTerm(expr.args[0].expr, vars) + ' ' + leanString(expr.args[0].name) + ')';
@@ -2900,10 +2907,8 @@
         if (holdsIds(types, declaringType(types, typeName, 'pointers', name), targets)) {
             return 'ids';
         }
-        if (targets.length !== 1) {
-            return notCovered('a pointer to several concepts');
-        }
-        return 'opt:' + leanIdent(targets[0]);
+        // Several concepts: the generated field holds a sum of them (`_A_B_Ref`), compared by ids as an element is.
+        return 'opt:' + (targets.length === 1 ? leanIdent(targets[0]) : leanFix.derivedIdent.apply(null, ['_'].concat(targets, 'Ref')));
     }
 
     // A term: a proof of `evalT ... = enc value`, and the encoding.
@@ -3001,7 +3006,7 @@
         if (!prop) {
             notCovered('a quantifier inside a value');
         }
-        if (expr.q !== 'forall' && expr.q !== 'exists') {
+        if (expr.q !== 'forall' && expr.q !== 'exists' && expr.q !== 'one') {
             notCovered('`' + expr.q + '`');
         }
         if (expr.within === 'children') {
@@ -3030,6 +3035,12 @@
         body = agreeProp(expr.body, ctx);
         ctx.env = saved.env;
         ctx.binders = saved.binders;
+        if (expr.q === 'one') {
+            // `ExactlyOne L fun x => (w ∧ b)`: the list must hold each node once.
+            return '(' + RULES + 'ag_one ' + key + ' ' + coll + ' ' + agreeFact(ctx, below ? below.over : [],
+                nodupFact('(' + domain.list + ').map ' + key)) + ' (fun ' + leanVar + ' ' + binder.hyp + ' => ' +
+                (cond ? 'and_congr ' + cond + ' ' + body : RULES + 'one_body ' + body) + '))';
+        }
         return '(' + RULES + 'ag_' + (expr.q === 'forall' ? 'all' : 'any') + (cond ? '_where' : '') + ' ' + key + ' ' + coll +
             (cond ? ' (fun ' + leanVar + ' ' + binder.hyp + ' => ' + cond + ')' : '') +
             ' (fun ' + leanVar + ' ' + binder.hyp + ' => ' + body + '))';
@@ -3041,14 +3052,49 @@
         var ptr = ptrFirst ? expr.left : expr.right;
         var node = ptrFirst ? expr.right : expr.left;
         var owner = ptr.k === 'ptr' ? binderOf(ctx, ptr.expr) : null;
-        if (expr.op === 'in' || !owner || !binderOf(ctx, node)) {
-            return notCovered(expr.op === 'in' ? '`in`' : 'parents, children or siblings compared');
+        if (expr.op === 'in') {
+            return agreeIn(expr, ctx, true);
+        }
+        if (!owner || !binderOf(ctx, node)) {
+            return notCovered('parents, children or siblings compared');
         }
         var p = agreeTerm(ptr, ctx);
         var n = agreeTerm(node, ctx);
         var name = 'ag_' + (expr.op === '==' ? 'eq' : 'ne') + (p.enc.ids ? '_idv' : '_ids') + (ptrFirst ? '' : '\'');
         return '(' + RULES + name + ' _NodeId.key _key_inj ' + (p.enc.ids ? '' : '(fun _e : ' + p.enc.node + ' => _e._id) ') +
             p.proof + ' ' + n.proof + ')';
+    }
+
+    /*
+     * `x in y[S]`, as translateExpr or translateProp writes it: by ids (`x._id ∈ ids`, or `ids.contains x._id`) when byIds
+     * applies, else `(y.S).contains x`. The fact: the list asked holds the same nodes as the members of the set.
+     */
+    function agreeIn(expr, ctx, prop) {
+        var set = expr.right;
+        var owner = set.k === 'set' && set.index && set.index.k === 'str' ? binderOf(ctx, set.expr) : null;
+        var item = binderOf(ctx, expr.left);
+        var ids = byIds(expr, ctx.env, ctx.types, ctx.scopeType);
+        var list;
+        var key;
+        var law;
+        if (!owner || !item) {
+            return notCovered(set.k === 'set' ? '`in` a set of something other than a variable' : '`in` with something other than a set');
+        }
+        if (ids) {
+            list = ids.right;
+            key = '_NodeId.key';
+            law = prop ? '_key_inj' : '_beq_key';
+        } else {
+            list = '(' + translateExpr(set, ctx.env, ctx.types, ctx.scopeType) + ')';
+            key = '(fun _e : ' + item.typeName + ' => _e._id.key)';
+            law = '(fun _a _b => _beq_key _a._id _b._id)';
+            if (prop) {
+                return notCovered('`in` stated as a proposition');
+            }
+        }
+        return '(' + RULES + (prop ? 'ag_mem ' : 'ag_memb ') + key + ' ' + law + ' (' + RULES + 'ev_var rfl) (' + RULES +
+            'ev_var rfl) ' + agreeFact(ctx, owner.over, sameFact(RULES + 'members _rm ' + owner.lean + '._id.key ' +
+            leanString(set.index.v), list + '.map ' + key)) + ')';
     }
 
     function agreeUnique(expr, ctx) {
@@ -3211,7 +3257,8 @@
                 ')._nullPointers.contains ' + pname + ')') + ')';
         }
         if (expr.k === 'quant') {
-            return agreeQuant(expr, ctx, false);
+            // `one` is written `decide (ExactlyOne ...)` inside a value.
+            return expr.q === 'one' ? '(' + RULES + 'bg_decide ' + agreeQuant(expr, ctx, true) + ')' : agreeQuant(expr, ctx, false);
         }
         if (expr.k === 'bin') {
             if (expr.op === 'implies') {
@@ -3228,7 +3275,10 @@
                 return '(' + RULES + (expr.op === '!=' ? 'ag_has' : 'ag_none') + ' rfl ' + agreeFact(ctx, owner.over, RULES + 'hasTarget _rm ' +
                     owner.lean + '._id.key ' + name + ' = ((' + owner.lean + ')._pointers.any fun p => p.1 == ' + name + ')') + ')';
             }
-            if ((expr.op === 'in' || expr.op === '==' || expr.op === '!=') && byIds(expr, ctx.env, ctx.types, ctx.scopeType)) {
+            if (expr.op === 'in') {
+                return agreeIn(expr, ctx, false);
+            }
+            if ((expr.op === '==' || expr.op === '!=') && byIds(expr, ctx.env, ctx.types, ctx.scopeType)) {
                 return notCovered('elements compared by id inside a value');
             }
             if (expr.op === 'and' || expr.op === 'or') {
@@ -3380,8 +3430,12 @@
                 var target = node.pointers[name];
                 return pair(name, target === null ? '.null' : '(.node ' + idNumber(target) + ')');
             });
+            var sets = Object.keys(node.sets || {}).sort().map(function (name) {
+                return pair(name, listTerm((node.sets[name] || []).map(idNumber)));
+            });
             return [idKey(node), '⟨' + listTerm(typeChain(types, node.metaType).map(leanString)) + ', ' +
-                listTerm((node.children || []).map(idNumber)) + ', ' + listTerm(attrs) + ', ' + listTerm(ptrs) + '⟩'];
+                listTerm((node.children || []).map(idNumber)) + ', ' + listTerm(attrs) + ', ' + listTerm(ptrs) + ', ' +
+                listTerm(sets) + '⟩'];
         }));
         return [
             '/-! The checked part of the project as WebGME reports it, for `WebGMELean.Rules`. -/',

@@ -18,6 +18,9 @@ First release, to become 0.1.0.
 - For rules of four common shapes, a proved statement of what the rule means in every model.
 - `isSet(x->p)`: the pointer is set, to a target or to null. WebGME tells a null pointer from an unset one; the Lean model now
   records both (`_nullPointers`). `x->p == null` keeps its meaning, "has no target", for both.
+- The translation check and the verdicts from the meaning now also cover `one`, `x in y[Set]` and pointers to several
+  concepts. `WebGMELean.Rules` has `Rule.one` and `Rule.inSet`, and its raw model answers `Query.set` (the members of a
+  set).
 - `WebGMELean.Rules`: the rule language as data and what a rule means (`Holds`) over a raw model in WebGME's terms, the
   reference that generated rules are to be proved against (research/translation-check/plan.md).
 - The translation check: for each rule, `X_rule` (the rule as data), `X_faithful` and `X_agrees`, which proves that the

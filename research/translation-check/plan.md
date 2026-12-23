@@ -242,6 +242,18 @@ holding and broken; planted differences between the raw model and the generated 
 pointer and a dropped node, are each refused), and the tutorial rules through the plugin (`docs.spec.js`: rules that
 hold and rules that are broken).
 
+**Second wave of forms (2026-12-23, after Task 3).** Tamas set the order: forms first, then Task 4, speed last.
+Added to `Rule`: `one c w b` (exactly one element of `c` meets `w` and `b`, said without counting a list) and
+`inSet t s set` (`t` is among the members of `set` of `s`, as WebGME lists them; `Query.set` and `RawNode.sets` in
+the raw model, no filter by member type, since the generated sets hold every member too). Lemmas `ag_one` (needs the
+list without repetitions, a `nodupCheck` fact), `ag_mem` (`x._id ∈ ids`) and `ag_memb` (`contains`). A pointer to
+several concepts reads as the generated `_A_B_Ref` sum, which compares by id, so the existing lemmas apply. Worked
+examples in `test/common/lean/RulesExamples.lean`; a fixture in `agree.spec.js` with `one` (with and without
+`where`), the three generated forms of `in`, and a pointer to two concepts, holding and broken, and a planted extra set
+member, refused. The examples test now also joins wrapped axiom lines. On the paper's case studies: the three
+coverage rules (BlueROV2 and the car) and `OneDriver`/`InputsDriven` on all 21 standard models are proved, translation
+and meaning, about 1 s each. Not covered now: only the `always` rules.
+
 **Measured (2026-12-23), `node scripts/results.js` in the paper repo:** 89 verdicts derived from the meaning, none
 failed, the other 50 not covered. Verdicts and check times unchanged. Extra time: under 7 s on BlueROV2 and the
 standard library, 121 s on the car (check 49 s, proof of broken 96 s); the whole script 13:24 instead of 8:35, peak

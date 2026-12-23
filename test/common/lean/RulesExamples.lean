@@ -105,6 +105,22 @@ theorem refLabelsNotUnique : ¬ Holds M m 3 [0] (.unique refs "label") := by dec
 -- `descendants` goes only as deep as asked.
 theorem depthZero : ¬ Holds M m 0 [0] (.any (.descendants "Goal" x) (.lit true) (.lit true)) := by decide
 
+-- `one`: exactly one target has label "T"; the refs all read "", so not exactly one does; with `where`, only target 5
+-- has an empty label.
+theorem oneLabelT : Holds M m 3 [0] (.one (.children "Target" x) (.lit true) (.eq (.attr x "label") (.lit (.str "T")))) := by
+  decide
+theorem notOneEmptyRef : ¬ Holds M m 3 [0] (.one refs (.lit true) (.eq (.attr x "label") (.lit (.str "")))) := by decide
+theorem oneWhere : Holds M m 3 [0] (.one (.children "Target" x) (.eq (.attr x "label") (.lit (.str ""))) (.lit true)) := by
+  decide
+-- `t in r[tags]`: ref 2 lists target 1 and a node outside the checked part among its tags.
+def m5 : Model
+  | .set 2 "tags" => .nodes [1, 99]
+  | q => m q
+theorem tagged : Holds M m5 3 [0] (.any (.children "Target" x) (.lit true) (.any refs1 (.lit true) (.inSet (.var 1) (.var 0) "tags"))) := by
+  decide
+theorem notAllTagged : ¬ Holds M m5 3 [0] (.all (.children "Target" x) (.lit true) (.any refs1 (.lit true) (.inSet (.var 1) (.var 0) "tags"))) := by
+  decide
+
 end RulesExamples
 
 #print axioms RulesExamples.everyRefHasTarget
@@ -130,3 +146,8 @@ end RulesExamples
 #print axioms RulesExamples.outsideLink
 #print axioms RulesExamples.targetLabelsUnique
 #print axioms RulesExamples.refLabelsNotUnique
+#print axioms RulesExamples.oneLabelT
+#print axioms RulesExamples.notOneEmptyRef
+#print axioms RulesExamples.oneWhere
+#print axioms RulesExamples.tagged
+#print axioms RulesExamples.notAllTagged

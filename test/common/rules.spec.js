@@ -29,7 +29,8 @@ describe('what a rule means (WebGMELean.Rules)', function () {
         var source = fs.readFileSync(EXAMPLES, 'utf8');
         var names = (source.match(/^theorem (\w+)/gm) || []).map(function (line) { return line.split(' ')[1]; });
         var run = spawnSync('lake', ['env', 'lean', EXAMPLES], {cwd: LEAN_DIR, encoding: 'utf8'});
-        var output = (run.stdout || '') + (run.stderr || '');
+        // Lean breaks a long list of axioms over several lines: join them.
+        var output = ((run.stdout || '') + (run.stderr || '')).replace(/,\n\s+/g, ', ');
         assert.strictEqual(run.status, 0, output);
         assert.ok(names.length >= 16);
         names.forEach(function (name) {

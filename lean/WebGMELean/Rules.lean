@@ -9,8 +9,8 @@ generated Lean is compared with (research/translation-check/plan.md, Task 1): a 
 proposition must agree with `Holds` for its `Rule` (Task 2), and the generated model with the raw one
 (Task 3).
 
-First wave of forms: `forall`, `exists`, `where`, `and`, `or`, `not`, `implies`, `==`, `!=`, attributes,
-pointers, `null`, `isSet`, `T`, `descendants(T)`, `unique` and `supported`.
+Forms: `forall`, `exists`, `one`, `where`, `and`, `or`, `not`, `implies`, `==`, `!=`, attributes,
+pointers, `null`, `isSet`, `in` a set, `T`, `descendants(T)`, `unique` and `supported`.
 
 How values are read, as docs/lean-encoding.md documents them:
 
@@ -30,6 +30,8 @@ How values are read, as docs/lean-encoding.md documents them:
   not supported. The evidence is the `T` elements below the scope. With `R->p`, each `R` element below
   the scope also leads to the target of its pointer `p`, or nowhere. See `Links.Supported`.
 * `unique(c, a)`: no two distinct elements of `c` have the same value of `a`.
+* `one x in c where w: b`: exactly one element of `c` meets `w` and `b`.
+* `x in y[S]`: `x` is among the members of set `S` of `y`, as WebGME lists them.
 
 Only Lean's core library is used.
 -/
@@ -48,6 +50,8 @@ inductive Query
   | attr (n : Nat) (a : String)
   /-- A pointer, by WebGME's name. -/
   | ptr (n : Nat) (p : String)
+  /-- The members of a set, by WebGME's name. -/
+  | set (n : Nat) (s : String)
   deriving DecidableEq, Repr
 
 /-- An answer, or the value of a term. -/
@@ -259,6 +263,9 @@ def below : Nat → Nat → List Nat
   | 0, _ => []
   | depth + 1, n => (m (.kids n)).list.flatMap fun k => k :: below depth k
 
+/-- The members of set `s` of node `n`. -/
+def members (n : Nat) (s : String) : List Nat := (m (.set n s)).list
+
 /-- An attribute's value; unset reads as the default. -/
 def attrOf (n : Nat) (a : String) : Val :=
   match m (.attr n a) with
@@ -305,6 +312,10 @@ inductive Rule
   | all (c : Coll) (w b : Rule)
   /-- `exists x in c where w: b`. -/
   | any (c : Coll) (w b : Rule)
+  /-- `one x in c where w: b`: exactly one element of `c` meets `w` and `b`. -/
+  | one (c : Coll) (w b : Rule)
+  /-- `t in s[set]`: `t` is a member of set `set` of `s`. -/
+  | inSet (t s : Term) (set : String)
   /-- `supported(t, link, leaf)` over the elements below `scope`; with `some (R, p)`,
   `supported(t, link, leaf, R->p)`, where an `R` element stands for the target of its pointer `p`. -/
   | supported (t scope : Term) (link leaf : String) (ref : Option (String × String))
@@ -355,6 +366,12 @@ def isSet (env : List Nat) (t : Term) (p : String) : Bool :=
   | .node n => setPtr m n p
   | _ => false
 
+/-- `t` is a member of set `set` of `s`. -/
+def inSet (env : List Nat) (t s : Term) (set : String) : Bool :=
+  match evalT M m env t, evalT M m env s with
+  | .node x, .node n => (members m n set).contains x
+  | _, _ => false
+
 /-- Where a pointer leads, as the end of a link: a node of the checked part, or nowhere. -/
 def endOf : Val → Option Nat
   | .node t => if inModel m t then some t else none
@@ -403,6 +420,9 @@ def Holds (depth : Nat) : List Nat → Rule → Prop
   | env, .implies r s => Holds depth env r → Holds depth env s
   | env, .all c w b => ∀ n ∈ evalC M m depth env c, Holds depth (n :: env) w → Holds depth (n :: env) b
   | env, .any c w b => ∃ n ∈ evalC M m depth env c, Holds depth (n :: env) w ∧ Holds depth (n :: env) b
+  | env, .one c w b => ∃ n ∈ evalC M m depth env c, (Holds depth (n :: env) w ∧ Holds depth (n :: env) b) ∧
+      ∀ k ∈ evalC M m depth env c, Holds depth (k :: env) w → Holds depth (k :: env) b → k = n
+  | env, .inSet t s set => inSet M m env t s set = true
   | env, .supported t s l e r => SupportedAt (argument M m depth env s l e r) (evalT M m env t)
   | env, .unique c a => Distinct (evalC M m depth env c) (fun n => attrOf M m n a)
 
@@ -437,6 +457,13 @@ def decHolds (depth : Nat) : (env : List Nat) → (r : Rule) → Decidable (Hold
     have := fun n => decHolds depth (n :: env) b
     inferInstanceAs (Decidable (∃ n ∈ evalC M m depth env c,
       Holds M m depth (n :: env) w ∧ Holds M m depth (n :: env) b))
+  | env, .one c w b =>
+    have := fun n => decHolds depth (n :: env) w
+    have := fun n => decHolds depth (n :: env) b
+    inferInstanceAs (Decidable (∃ n ∈ evalC M m depth env c,
+      (Holds M m depth (n :: env) w ∧ Holds M m depth (n :: env) b) ∧
+      ∀ k ∈ evalC M m depth env c, Holds M m depth (k :: env) w → Holds M m depth (k :: env) b → k = n))
+  | env, .inSet t s set => inferInstanceAs (Decidable (inSet M m env t s set = true))
   | env, .supported t s l e r =>
     inferInstanceAs (Decidable (SupportedAt (argument M m depth env s l e r) (evalT M m env t)))
   | env, .unique c a => inferInstanceAs (Decidable (Distinct (evalC M m depth env c) (fun n => attrOf M m n a)))

@@ -1,4 +1,5 @@
 import WebGMELean.Rules
+import WebGMELean.Coverage
 
 /-!
 # A generated rule says what the rule means
@@ -126,6 +127,45 @@ theorem ag_any_where {α : Type} (key : α → Nat) {L : List α} {env : List Na
   · intro ⟨n, hn, hwn, hbn⟩
     obtain ⟨x, hx, rfl⟩ := List.mem_map.mp ((SameNodes.mem hc).mp hn)
     exact ⟨x, hx, (hw x hx).mpr hwn, (hb x hx).mpr hbn⟩
+
+/-- Elements with different ids, when the ids are listed without repetitions. -/
+theorem inj_of_nodup_map {α : Type} (key : α → Nat) :
+    ∀ {L : List α}, (L.map key).Nodup → ∀ {x}, x ∈ L → ∀ {y}, y ∈ L → key x = key y → x = y
+  | [], _, _, hx, _, _, _ => by cases hx
+  | a :: L, h, x, hx, y, hy, e => by
+    simp only [List.map_cons, List.nodup_cons, List.mem_map, not_exists, not_and] at h
+    rcases List.mem_cons.mp hx with rfl | hx' <;> rcases List.mem_cons.mp hy with rfl | hy'
+    · rfl
+    · exact absurd e.symm (h.1 y hy')
+    · exact absurd e (h.1 x hx')
+    · exact inj_of_nodup_map key h.2 hx' hy' e
+
+/-- `one x in c where w: b`, generated as `ExactlyOne L R`, where `R x` says what `w` and `b` say. The generated list
+must hold the same nodes as the collection, each once. -/
+theorem ag_one {α : Type} (key : α → Nat) {L : List α} {env : List Nat} {c : Coll} {w b : Rule} {R : α → Prop}
+    [DecidablePred R]
+    (hc : SameNodes (evalC M m d env c) (L.map key) = true) (hnd : (L.map key).Nodup)
+    (hr : ∀ x ∈ L, R x ↔ (Holds M m d (key x :: env) w ∧ Holds M m d (key x :: env) b)) :
+    WebGMELean.ExactlyOne L R ↔ Holds M m d env (.one c w b) := by
+  rw [WebGMELean.exactlyOne_iff (List.Pairwise.of_map key (fun _ _ h e => h (congrArg key e)) hnd)]
+  have inj := @inj_of_nodup_map α key L hnd
+  simp only [Holds]
+  constructor
+  · intro ⟨⟨x, hx, rx⟩, uniq⟩
+    refine ⟨key x, (SameNodes.mem hc).mpr (List.mem_map_of_mem hx), (hr x hx).mp rx, fun k hk wk bk => ?_⟩
+    obtain ⟨y, hy, rfl⟩ := List.mem_map.mp ((SameNodes.mem hc).mp hk)
+    rw [uniq y hy x hx ((hr y hy).mpr ⟨wk, bk⟩) rx]
+  · intro ⟨n, hn, ⟨wn, bn⟩, all⟩
+    obtain ⟨x, hx, rfl⟩ := List.mem_map.mp ((SameNodes.mem hc).mp hn)
+    refine ⟨⟨x, hx, (hr x hx).mpr ⟨wn, bn⟩⟩, fun p hp q hq rp rq => ?_⟩
+    have ep := all (key p) ((SameNodes.mem hc).mpr (List.mem_map_of_mem hp)) ((hr p hp).mp rp).1 ((hr p hp).mp rp).2
+    have eq := all (key q) ((SameNodes.mem hc).mpr (List.mem_map_of_mem hq)) ((hr q hq).mp rq).1 ((hr q hq).mp rq).2
+    exact inj hp hq (ep.trans eq.symm)
+
+/-- The body of `one` without `where`: the condition is `true`. -/
+theorem one_body {env : List Nat} {b : Rule} {Q : Prop} (h : Q ↔ Holds M m d env b) :
+    Q ↔ (Holds M m d env (.lit true) ∧ Holds M m d env b) := by
+  simp only [Holds, true_and]; exact h
 
 /-! ## Values
 
@@ -273,6 +313,31 @@ theorem ag_ne_idv' {ι : Type} (k : ι → Nat) (hk : ∀ a b : ι, a = b ↔ k 
 theorem ag_flag {b : Bool} {env : List Nat} {s : Term} (hs : evalT M m env s = .bool b) :
     (b = true) ↔ Holds M m d env (.eq s (.lit (.bool true))) := by
   simp only [Holds, hs, ev_lit]; cases b <;> rfl
+
+/-! ## Membership in a set
+
+The generated Lean asks whether a list holds an element: by `∈`, or by `contains` with an `==` that compares ids.
+`k` gives an element's id; the list must hold the same nodes as the set's members. -/
+
+theorem ag_mem {α : Type} (k : α → Nat) (hk : ∀ a b : α, a = b ↔ k a = k b) {L : List α} {y : α} {env : List Nat}
+    {t s : Term} {set : String} {n : Nat}
+    (ht : evalT M m env t = .node (k y)) (hs : evalT M m env s = .node n)
+    (hm : SameNodes (members m n set) (L.map k) = true) : (y ∈ L) ↔ Holds M m d env (.inSet t s set) := by
+  simp only [Holds, inSet, ht, hs, List.contains_iff_mem, SameNodes.mem hm, List.mem_map]
+  constructor
+  · intro hy; exact ⟨y, hy, rfl⟩
+  · intro ⟨z, hz, e⟩; rwa [(hk z y).mpr e] at hz
+
+theorem ag_memb {α : Type} [BEq α] (k : α → Nat) (hk : ∀ a b : α, (a == b) = (k a == k b)) {L : List α} {y : α}
+    {env : List Nat} {t s : Term} {set : String} {n : Nat}
+    (ht : evalT M m env t = .node (k y)) (hs : evalT M m env s = .node n)
+    (hm : SameNodes (members m n set) (L.map k) = true) :
+    (L.contains y = true) ↔ Holds M m d env (.inSet t s set) := by
+  simp only [Holds, inSet, ht, hs, List.contains_iff_mem, SameNodes.mem hm, List.mem_map,
+    List.contains_iff_exists_mem_beq, hk, beq_iff_eq]
+  constructor
+  · intro ⟨z, hz, e⟩; exact ⟨z, hz, e.symm⟩
+  · intro ⟨z, hz, e⟩; exact ⟨z, hz, e.symm⟩
 
 /-! ## Pointers: null, unset, set -/
 

@@ -147,6 +147,73 @@ function argument() {
     });
 }
 
+// Coverage in small: `one`, membership in sets (of one concept, of several, and of ids), and a pointer to several concepts.
+var COVERAGE = [
+    'constraint AnalyzedOnce [error]\nforall g in descendants(Log): forall h in descendants(Hazard, g):\n' +
+        '  one d in descendants(Bowtie): exists k in descendants(Hazard, d): k.name == h.name',
+    'constraint OneBowtieEach [error]\nforall d in descendants(Bowtie): one k in descendants(Hazard, d) where k.name == "H2": true',
+    'constraint Implemented [error]\nforall b in descendants(Barrier): exists f in descendants(Fn): f in b[Implementor]',
+    'constraint UsesFn [error]\nexists b in descendants(Barrier): exists f in descendants(Fn): f in b[Uses]',
+    'constraint Related [error]\nexists b in descendants(Barrier): exists r in descendants(Barrier): r in b[Related]',
+    'constraint OneDriver [error]\nforall a in descendants(Flow): forall b in descendants(Flow) where a->dst == b->dst: a == b',
+    'constraint InputsDriven [error]\nforall i in descendants(In): exists f in descendants(Flow): f->dst == i'
+];
+
+function coverage(change) {
+    var language = metaLanguage.withKeys({
+        root: {path: '', name: 'ROOT'},
+        concepts: {
+            '/1': concept('/1', 'FCO'),
+            '/g': concept('/g', 'Log', {children: {min: null, max: null,
+                targets: [{path: '/h', name: null, guid: null, min: 0, max: null}]}}),
+            '/h': concept('/h', 'Hazard'),
+            '/d': concept('/d', 'Bowtie', {children: {min: null, max: null,
+                targets: [{path: '/h', name: null, guid: null, min: 0, max: null}]}}),
+            '/f': concept('/f', 'Fn'),
+            '/r': concept('/r', 'Req'),
+            '/x': concept('/x', 'Barrier', {sets: {Implementor: to(['/f']), Uses: to(['/f', '/r']), Related: to(['/x'])}}),
+            '/i': concept('/i', 'In'),
+            '/o': concept('/o', 'Out'),
+            '/w': concept('/w', 'Flow', {pointers: {dst: to(['/i', '/o'])}}),
+            '/m': concept('/m', 'Case', {children: {min: null, max: null,
+                targets: ['/g', '/d', '/f', '/r', '/x', '/i', '/o', '/w'].map(function (target) {
+                    return {path: target, name: null, guid: null, min: 0, max: null};
+                })}})
+        }
+    });
+    var dsl = leanFix.generateDomainDSL({name: 'Cover', rootType: 'Case', nodes: leanCheck.metamodelNodes(language)});
+    var types = {};
+    function node(id, metaType, extra) {
+        return Object.assign({id: id, name: id.split('/').pop(), metaType: metaType, attributes: {name: id.split('/').pop()},
+            sets: {}, pointers: {}, children: []}, extra);
+    }
+    function hazard(id, name) {
+        return node(id, 'Hazard', {name: name, attributes: {name: name}});
+    }
+    var nodes = [
+        node('/a/g', 'Log', {children: ['/a/g/h1', '/a/g/h2']}), hazard('/a/g/h1', 'H1'), hazard('/a/g/h2', 'H2'),
+        node('/a/d1', 'Bowtie', {children: ['/a/d1/k']}), hazard('/a/d1/k', 'H1'),
+        node('/a/d2', 'Bowtie', {children: ['/a/d2/k', '/a/d2/j']}), hazard('/a/d2/k', 'H2'), hazard('/a/d2/j', 'H1'),
+        node('/a/f1', 'Fn'), node('/a/f2', 'Fn'), node('/a/r1', 'Req'),
+        node('/a/x1', 'Barrier', {sets: {Implementor: ['/a/f1'], Uses: ['/a/r1', '/a/f2'], Related: ['/a/x2']}}),
+        node('/a/x2', 'Barrier', {sets: {Implementor: [], Uses: [], Related: []}}),
+        node('/a/i1', 'In'), node('/a/i2', 'In'), node('/a/o1', 'Out'),
+        node('/a/w1', 'Flow', {pointers: {dst: '/a/i1'}}), node('/a/w2', 'Flow', {pointers: {dst: '/a/o1'}}),
+        node('/a/w3', 'Flow', {pointers: {dst: '/a/i1'}})
+    ];
+    var top = nodes.filter(function (item) { return item.id.split('/').length === 3; });
+    dsl.typeDefinitions.forEach(function (type) { types[type.name] = type; });
+    nodes = [node('/a', 'Case', {children: top.map(function (item) { return item.id; })})].concat(nodes);
+    return leanCheck.buildProgram({
+        domainSource: leanFix.generateLeanTypes(dsl), scopeType: 'Case',
+        text: 'constraintset Cover for Case\n' + COVERAGE.join('\n'),
+        types: types, rootId: '/a', nodes: change ? change(nodes) : nodes
+    });
+}
+
+var COVERAGE_PROVED = {AnalyzedOnce: 'proved', OneBowtieEach: 'proved', Implemented: 'proved', UsesFn: 'proved',
+    Related: 'proved', OneDriver: 'proved', InputsDriven: 'proved'};
+
 describe('the translation check (X_agrees)', function () {
     this.timeout(300000);
 
@@ -188,6 +255,12 @@ describe('the translation check (X_agrees)', function () {
         assert.strictEqual(program.ok, true, program.error);
         assert.deepStrictEqual(statusOf(agree(program)), {Backed: 'proved', BackedDirectly: 'proved', NamesUnique: 'proved',
             Coded: 'not covered', LinksSet: 'proved', SomeOpen: 'proved', Leveled: 'proved'});
+    });
+
+    it('proves one, membership in sets and pointers to several concepts', function () {
+        var program = coverage();
+        assert.strictEqual(program.ok, true, program.error);
+        assert.deepStrictEqual(statusOf(agree(program)), COVERAGE_PROVED);
     });
 
     it('refuses supported(...) when the generated argument follows links the wrong way', function () {
@@ -247,6 +320,20 @@ describe('verdicts derived from what the rules mean (X_holds_by_meaning)', funct
         assert.strictEqual(redirected.TransitionHasTarget, 'proved');
         assert.strictEqual(dropped.TransitionHasSource, 'failed');
         assert.strictEqual(dropped.InitialStateExists, 'proved');
+    });
+
+    it('derives one, membership in sets and pointers to several concepts, and refuses a changed set', function () {
+        var program = coverage();
+        var verdicts = {AnalyzedOnce: 'broken', OneBowtieEach: 'broken', Implemented: 'broken', UsesFn: 'holds',
+            Related: 'holds', OneDriver: 'broken', InputsDriven: 'broken'};
+        var changed;
+        assert.deepStrictEqual(statusOf(meaning(program, verdicts)), COVERAGE_PROVED);
+        changed = statusOf(meaning(program, verdicts, function (body) {
+            // The raw model lists f2 as a second implementor of x1.
+            return body.replace('[("Implementor", [0x2f612f6631])', '[("Implementor", [0x2f612f6631, 0x2f612f6632])');
+        }));
+        assert.strictEqual(changed.Implemented, 'failed');
+        assert.strictEqual(changed.UsesFn, 'proved');
     });
 
     it('derives supported(...) and unique, holding and broken, for a safety argument', function () {

@@ -286,9 +286,11 @@ than what the rule says. The translation check closes that gap one rule at a tim
 
 These are in `Agree.lean`, which names no model, so it is checked again only when the constraints or the library
 change. `evidence.json` holds the outcome per rule under `translation`: `proved`, `failed` (a generator error), or
-`not covered`, with the form that is not covered yet. Covered now: `forall`, `exists`, `where`, `and`, `or`, `not`,
-`implies`, `==` and `!=` on attributes, elements and pointers, `null`, `isSet`, `T`, `descendants(T)`,
-`descendants(T, x)`, `unique` and `supported`.
+`not covered`, with the form that is not covered yet. Covered now: `forall`, `exists`, `one`, `where`, `and`, `or`,
+`not`, `implies`, `==` and `!=` on attributes, elements and pointers (also pointers to several concepts), `null`,
+`isSet`, `x in y[Set]`, `T`, `descendants(T)`, `descendants(T, x)`, `unique` and `supported`. `one` means exactly one
+element meets the condition; `x in y[Set]` means `x` is among the members WebGME lists for the set (`model.json`
+`sets`, which `_raw` also holds).
 
 After the check, the facts of `X_faithful` are also proved for the model at hand (Task 3), so the verdict becomes a
 statement about the model as WebGME reports it:
