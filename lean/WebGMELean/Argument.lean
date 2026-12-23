@@ -3,12 +3,15 @@
 
 An argument is a set of numbered items and arrows "x is supported by y". Some items are evidence.
 This file says what it means for an item to be supported, gives a procedure that settles it, and
-proves two things that hold for every argument:
+proves what holds for every argument:
 
 * `supported_iff_bit`: the procedure is right, in both directions. A check that fails is therefore
   also a fact about the model, not a limit of the procedure.
 * `supported_iff`: an item is supported exactly when nothing at or below it is left undeveloped and no
   chain of arrows at or below it runs in a circle.
+* `mem_faults` and `faults_complete`: the list of places where support breaks off is exact, and every unsupported item
+  rests on one of them.
+* `lost_iff`: when evidence is no longer accepted, the claims that lose support are exactly those that rest on it.
 
 There are no imports: only Lean's core library is used.
 -/
@@ -457,14 +460,18 @@ theorem supported_iff {x : Nat} :
 
 /-! ## Where the trouble is
 
-For messages only: nothing is proved about these, and no theorem uses them. One undeveloped claim
-leaves every claim above it unsupported, so a list of all unsupported claims hides the cause. -/
+One undeveloped claim leaves every claim above it unsupported, so a list of all unsupported claims hides the cause.
+`faults` lists the places where support breaks off. `mem_faults` and `faults_complete` say that the list is exact, and
+that every unsupported item rests on something in it. -/
+
+/-- The set, and everything one arrow away from it. -/
+def step (set : Nat) : Nat := set ||| bits (fun arrow => bif set.testBit arrow.1 then 1 <<< arrow.2 else 0) a.arrows
 
 /-- The set, and everything that arrows lead to from it. -/
 def spread : Nat → Nat → Nat
   | 0, set => set
   | fuel + 1, set =>
-    let next := set ||| bits (fun arrow => bif set.testBit arrow.1 then 1 <<< arrow.2 else 0) a.arrows
+    let next := a.step set
     if next = set then set else spread fuel next
 
 /-- The unsupported items at or below `items` that are the cause: nothing below them is unsupported
@@ -475,6 +482,304 @@ def faults (missing : Nat) (items : List Nat) : List Nat :=
   ((List.range missing).filter fun x => seen.testBit x && !supported.testBit x).filter fun x =>
     ((a.below x).all fun y => y == missing || supported.testBit y) ||
       (a.spread a.arrows.length (bits (fun y => 1 <<< y) (a.below x))).testBit x
+
+/-- x is where support breaks off: x is not supported, although everything below it is, or an arrow from x
+leads nowhere (to `missing`), or x lies on a circle. -/
+def BreaksAt (missing x : Nat) : Prop :=
+  ¬ a.Supported x ∧ ((∀ y, (x, y) ∈ a.arrows → y = missing ∨ a.Supported y) ∨ a.Reaches x x)
+
+/-- **Nothing unsupported is left unexplained.** At or below every unsupported item is a place where support breaks off. -/
+theorem breaks_below {missing : Nat} (ends : ∀ y, (missing, y) ∉ a.arrows) {x : Nat} (real : x ≠ missing)
+    (not_supported : ¬ a.Supported x) : ∃ c, c ≠ missing ∧ a.BreaksAt missing c ∧ (x = c ∨ a.Reaches x c) := by
+  refine Classical.byContradiction fun none => not_supported ?_
+  have clear : ∀ c, c ≠ missing → (x = c ∨ a.Reaches x c) → ¬ a.BreaksAt missing c :=
+    fun c real at_or_below breaks => none ⟨c, real, breaks, at_or_below⟩
+  -- The same argument, with `missing` taken as evidence.
+  let b : Argument := { a with evidence := missing :: a.evidence }
+  have same : ∀ {u v}, b.Reaches u v → a.Reaches u v := by
+    intro u v path
+    induction path with
+    | direct arrow => exact .direct arrow
+    | onward arrow _ known => exact .onward arrow known
+  have developed : ∀ c, (x = c ∨ a.Reaches x c) → b.Developed c := by
+    intro c at_or_below
+    by_cases is : c = missing
+    · exact .inl (by simp [b, is])
+    · refine Classical.byContradiction fun no => clear c is at_or_below ⟨fun s => no ?_, .inl fun y arrow => ?_⟩
+      · exact s.developed.imp (fun h => List.mem_cons_of_mem _ h) id
+      · exact absurd (.inr ⟨y, arrow⟩) no
+  have no_circle : ∀ c, (x = c ∨ a.Reaches x c) → ¬ b.Reaches c c := by
+    intro c at_or_below circle
+    by_cases is : c = missing
+    · subst is; cases circle with
+      | direct arrow => exact ends _ arrow
+      | onward arrow _ => exact ends _ arrow
+    · exact clear c is at_or_below ⟨fun s => s.not_circular (same circle), .inr (same circle)⟩
+  have closed : b.Supported x := b.supported_iff.mpr
+    ⟨⟨developed x (.inl rfl), fun y path => developed y (.inr (same path))⟩,
+      ⟨no_circle x (.inl rfl), fun y path => no_circle y (.inr (same path))⟩⟩
+  clear developed no_circle none not_supported
+  induction closed with
+  | @intro x _ _ known =>
+    refine Classical.byContradiction fun no => clear x real (.inl rfl) ⟨no, .inl fun y arrow => ?_⟩
+    by_cases is : y = missing
+    · exact .inl is
+    · exact .inr (known y arrow is fun c real at_or_below => clear c real (.inr (match at_or_below with
+        | .inl eq => eq ▸ .direct arrow
+        | .inr path => .onward arrow path)))
+
+theorem step_spec {set y : Nat} : (a.step set).testBit y = true ↔
+    set.testBit y = true ∨ ∃ x, (x, y) ∈ a.arrows ∧ set.testBit x = true := by
+  simp only [step, Nat.testBit_or, Bool.or_eq_true, bits_spec]
+  refine or_congr Iff.rfl ⟨?_, ?_⟩
+  · rintro ⟨⟨x, z⟩, arrow, h⟩
+    cases hx : set.testBit x with
+    | false => simp [hx] at h
+    | true => simp only [hx, Bool.cond_true, bit_iff] at h; subst h; exact ⟨x, arrow, hx⟩
+  · rintro ⟨x, arrow, hx⟩
+    exact ⟨(x, y), arrow, by simp [hx]⟩
+
+theorem spread_succ (fuel set : Nat) :
+    a.spread (fuel + 1) set = if a.step set = set then set else a.spread fuel (a.step set) := rfl
+
+theorem spread_sound (P : Nat → Prop) (down : ∀ x y, (x, y) ∈ a.arrows → P x → P y) :
+    ∀ (fuel set : Nat), (∀ x, set.testBit x = true → P x) → ∀ x, (a.spread fuel set).testBit x = true → P x
+  | 0, _, h => h
+  | fuel + 1, set, h => by
+    rw [spread_succ]; split
+    · exact h
+    · exact spread_sound P down fuel _ fun y hy => (a.step_spec.mp hy).elim (h y) fun ⟨x, arrow, hx⟩ => down x y arrow (h x hx)
+
+theorem spread_more : ∀ (fuel set : Nat) {x : Nat}, set.testBit x = true → (a.spread fuel set).testBit x = true
+  | 0, _, _, h => h
+  | fuel + 1, set, x, h => by
+    rw [spread_succ]; split
+    · exact h
+    · exact spread_more fuel _ (a.step_spec.mpr (.inl h))
+
+/-- Each round that changes the set adds the end of an arrow, so there are at most as many rounds as arrows. -/
+theorem spread_closed : ∀ (fuel set : Nat), (a.targets.filter fun y => !set.testBit y).length ≤ fuel →
+    ∀ x y, (x, y) ∈ a.arrows → (a.spread fuel set).testBit x = true → (a.spread fuel set).testBit y = true
+  | 0, set, few, x, y, arrow, _ => by
+    have none := List.eq_nil_of_length_eq_zero (Nat.le_zero.mp few)
+    have := List.filter_eq_nil_iff.mp none y (mem_targets arrow)
+    simpa [spread] using this
+  | fuel + 1, set, few, x, y, arrow, hx => by
+    rw [spread_succ] at hx ⊢
+    split at hx
+    · rename_i same; rw [ite_eq_left same]; rw [← same]; exact a.step_spec.mpr (.inr ⟨x, arrow, hx⟩)
+    · rename_i differs; rw [ite_eq_right differs]
+      refine spread_closed fuel _ ?_ x y arrow hx
+      have ⟨z, hz⟩ : ∃ z, (a.step set).testBit z ≠ set.testBit z :=
+        Classical.byContradiction fun no => differs (Nat.eq_of_testBit_eq fun z =>
+          Classical.byContradiction fun h => no ⟨z, h⟩)
+      have old : set.testBit z = false := by
+        cases h : set.testBit z with
+        | false => rfl
+        | true => rw [h, a.step_spec.mpr (.inl h)] at hz; exact absurd rfl hz
+      have new : (a.step set).testBit z = true := by
+        cases h : (a.step set).testBit z with
+        | true => rfl
+        | false => rw [old, h] at hz; exact absurd rfl hz
+      have target : z ∈ a.targets := (a.step_spec.mp new).elim (fun h => by rw [old] at h; cases h)
+        fun ⟨_, arrow, _⟩ => mem_targets arrow
+      have := filter_length_lt (p := fun y => !(a.step set).testBit y) (q := fun y => !set.testBit y) a.targets
+        (fun y h => by
+          cases hy : set.testBit y with
+          | false => rfl
+          | true => simp [a.step_spec.mpr (.inl hy)] at h) target (by simp [new]) (by simp [old])
+      omega
+
+/-- `spread` finds exactly what is at or below the items. -/
+theorem spread_iff {items : List Nat} {y : Nat} :
+    (a.spread a.arrows.length (bits (fun x => 1 <<< x) items)).testBit y = true ↔
+      ∃ x ∈ items, x = y ∨ a.Reaches x y := by
+  constructor
+  · refine a.spread_sound (fun y => ∃ x ∈ items, x = y ∨ a.Reaches x y) ?_ _ _ ?_ y
+    · rintro u v arrow ⟨x, hx, rfl | path⟩
+      · exact ⟨x, hx, .inr (.direct arrow)⟩
+      · exact ⟨x, hx, .inr (path.trans (.direct arrow))⟩
+    · intro z hz
+      obtain ⟨x, hx, h⟩ := bits_spec _ _ _ |>.mp hz
+      exact ⟨x, hx, .inl (bit_iff.mp h)⟩
+  · rintro ⟨x, hx, h⟩
+    have start : (a.spread a.arrows.length (bits (fun x => 1 <<< x) items)).testBit x = true :=
+      a.spread_more _ _ ((bits_spec _ _ _).mpr ⟨x, hx, bit_iff.mpr rfl⟩)
+    have closed := a.spread_closed a.arrows.length (bits (fun x => 1 <<< x) items)
+      (Nat.le_trans (List.length_filter_le _ _) (by simp [targets]))
+    rcases h with rfl | path
+    · exact start
+    · clear hx
+      induction path with
+      | direct arrow => exact closed _ _ arrow start
+      | onward arrow _ known => exact known (closed _ _ arrow start)
+
+/-- **The list is exact.** `faults` gives the places at or below the items where support breaks off, all of them and no others. -/
+theorem mem_faults (settled : a.settled = true) {missing : Nat} {items : List Nat} {c : Nat} :
+    c ∈ a.faults missing items ↔
+      c < missing ∧ (∃ x ∈ items, x = c ∨ a.Reaches x c) ∧ a.BreaksAt missing c := by
+  have bit : ∀ y, a.supportedSet.testBit y = true ↔ a.Supported y := fun _ => a.supported_iff_bit settled
+  have circle : (a.spread a.arrows.length (bits (fun y => 1 <<< y) (a.below c))).testBit c = true ↔ a.Reaches c c := by
+    rw [spread_iff]
+    constructor
+    · rintro ⟨y, hy, rfl | path⟩
+      · exact .direct (mem_below.mp hy)
+      · exact .onward (mem_below.mp hy) path
+    · intro path
+      cases path with
+      | direct arrow => exact ⟨c, mem_below.mpr arrow, .inl rfl⟩
+      | onward arrow rest => exact ⟨_, mem_below.mpr arrow, .inr rest⟩
+  have not_bit : (!a.supportedSet.testBit c) = true ↔ ¬ a.Supported c := by rw [← bit]; simp
+  simp only [faults, List.mem_filter, List.mem_range, Bool.and_eq_true, Bool.or_eq_true, spread_iff, circle, not_bit,
+    List.all_eq_true, beq_iff_eq, bit, mem_below, BreaksAt, and_assoc]
+
+/-- Every arrow starts at an item below `missing`, and so are the items asked about. -/
+def numbered (missing : Nat) (items : List Nat) : Bool :=
+  a.arrows.all (fun arrow => Nat.blt arrow.1 missing && Nat.ble arrow.2 missing) && items.all fun x => Nat.blt x missing
+
+/-- **The list is complete.** Every unsupported item is in the list, or rests on something in it. -/
+theorem faults_complete (settled : a.settled = true) {missing : Nat} {items : List Nat}
+    (numbered : a.numbered missing items = true) {x : Nat} (asked : x ∈ items) :
+    a.Supported x ∨ ∃ c ∈ a.faults missing items, x = c ∨ a.Reaches x c := by
+  simp only [Argument.numbered, Bool.and_eq_true, List.all_eq_true, Nat.blt_eq, Nat.ble_eq] at numbered
+  refine Classical.byContradiction fun no => ?_
+  have ⟨no_support, unnamed⟩ := not_or.mp no
+  have x_lt := numbered.2 x asked
+  have ⟨c, real, breaks, at_or_below⟩ := a.breaks_below (missing := missing)
+    (fun y arrow => Nat.lt_irrefl _ (numbered.1 _ arrow).1) (Nat.ne_of_lt x_lt) no_support
+  have upto : ∀ {u v}, a.Reaches u v → v ≤ missing := by
+    intro u v path
+    induction path with
+    | direct arrow => exact (numbered.1 _ arrow).2
+    | onward _ _ known => exact known
+  have c_lt : c < missing := at_or_below.elim (fun eq => eq ▸ x_lt)
+    fun path => Nat.lt_of_le_of_ne (upto path) real
+  exact unnamed ⟨c, (a.mem_faults settled).mpr ⟨c_lt, ⟨x, asked, at_or_below⟩, breaks⟩, at_or_below⟩
+
+/-! ### The same for one model, at a cost the kernel can bear
+
+`faults` looks for a circle from every unsupported item, which is too slow inside a proof. `confirms` takes the list as given.
+It checks each named place, and then goes up from all of them at once to see that this covers whatever lacks support. -/
+
+def flip : Argument := { a with arrows := a.arrows.map fun arrow => (arrow.2, arrow.1) }
+
+theorem flip_reaches {x y : Nat} (path : a.flip.Reaches x y) : a.Reaches y x := by
+  have turn : ∀ {u v}, (u, v) ∈ a.flip.arrows → (v, u) ∈ a.arrows := by
+    intro u v h
+    obtain ⟨⟨_, _⟩, arrow, eq⟩ := List.mem_map.mp h
+    cases eq; exact arrow
+  induction path with
+  | direct arrow => exact .direct (turn arrow)
+  | onward arrow _ known => exact known.trans (.direct (turn arrow))
+
+/-- Everything below c. -/
+def under (c : Nat) : Nat := a.spread a.arrows.length (bits (fun y => 1 <<< y) (a.below c))
+
+theorem under_iff {c y : Nat} : (a.under c).testBit y = true ↔ a.Reaches c y := by
+  rw [under, spread_iff]
+  constructor
+  · rintro ⟨z, hz, rfl | path⟩
+    · exact .direct (mem_below.mp hz)
+    · exact .onward (mem_below.mp hz) path
+  · intro path
+    cases path with
+    | direct arrow => exact ⟨y, mem_below.mpr arrow, .inl rfl⟩
+    | onward arrow rest => exact ⟨_, mem_below.mpr arrow, .inr rest⟩
+
+/-- Items on a circle. What is both below and above c shares a circle with it, so each circle is walked once. -/
+def circles : List Nat → Nat → Nat
+  | [], found => found
+  | c :: rest, found => circles rest (bif found.testBit c then found else found ||| (a.under c &&& a.flip.under c))
+
+theorem circles_sound : ∀ (items : List Nat) (found : Nat), (∀ x, found.testBit x = true → a.Reaches x x) →
+    ∀ x, (a.circles items found).testBit x = true → a.Reaches x x
+  | [], _, h => h
+  | c :: rest, found, h => circles_sound rest _ fun x hx => by
+    cases hc : found.testBit c with
+    | true => simp only [hc, Bool.cond_true] at hx; exact h x hx
+    | false =>
+      simp only [hc, Bool.cond_false, Nat.testBit_or, Nat.testBit_and, Bool.or_eq_true, Bool.and_eq_true] at hx
+      exact hx.elim (h x) fun ⟨down, up⟩ => (a.flip_reaches (a.flip.under_iff.mp up)).trans (a.under_iff.mp down)
+
+def confirms (missing : Nat) (items named : List Nat) : Bool :=
+  let supported := a.supportedSet
+  -- One pass over the arrows for all named items together.
+  let blocked := a.openItems (supported ||| 1 <<< missing)
+  let circling := a.circles (named.filter blocked.testBit) 0
+  let covered := supported ||| a.flip.spread a.arrows.length (bits (fun c => 1 <<< c) named)
+  a.settled && (named.all fun c => !supported.testBit c && (!blocked.testBit c || circling.testBit c)) && items.all covered.testBit
+
+/-- **The list for one model.** Support breaks off at every named item, and every unsupported item rests on one of them. -/
+theorem breaks_exactly_at {missing : Nat} {items named : List Nat} (checked : a.confirms missing items named = true) :
+    (∀ c ∈ named, a.BreaksAt missing c) ∧
+      ∀ x ∈ items, a.Supported x ∨ ∃ c ∈ named, x = c ∨ a.Reaches x c := by
+  simp only [confirms, Bool.and_eq_true, List.all_eq_true, Bool.or_eq_true, Nat.testBit_or] at checked
+  obtain ⟨⟨settled, places⟩, covered⟩ := checked
+  have bit : ∀ y, a.supportedSet.testBit y = true ↔ a.Supported y := fun _ => a.supported_iff_bit settled
+  refine ⟨fun c named => ⟨fun s => ?_, ?_⟩, fun x asked => (covered x asked).imp (bit x).mp fun h => ?_⟩
+  · have := (places c named).1; rw [(bit c).mpr s] at this; cases this
+  · refine (places c named).2.imp (fun h y arrow => ?_)
+      (a.circles_sound _ 0 (by simp) c)
+    cases hy : (a.supportedSet ||| 1 <<< missing).testBit y with
+    | true =>
+      rw [Nat.testBit_or, Bool.or_eq_true, bit_iff, bit] at hy
+      exact hy.elim .inr fun eq => .inl eq.symm
+    | false => rw [(a.openItemsspec).mpr ⟨y, arrow, hy⟩] at h; cases h
+  · refine a.flip.spread_sound (fun x => ∃ c ∈ named, x = c ∨ a.Reaches x c) ?_ _ _ ?_ x h
+    · rintro u v arrow ⟨c, hc, h⟩
+      have back := a.flip_reaches (.direct arrow)
+      exact ⟨c, hc, .inr (h.elim (fun eq => eq ▸ back) back.trans)⟩
+    · intro z hz
+      obtain ⟨c, hc, h⟩ := (bits_spec _ _ _).mp hz
+      exact ⟨c, hc, .inl (bit_iff.mp h).symm⟩
+
+/-! ## Taking evidence away -/
+
+/-- The same argument after the evidence `gone` is no longer accepted. The items and arrows stay. -/
+def withdraw (gone : List Nat) : Argument :=
+  { a with evidence := a.evidence.filter fun e => !gone.contains e }
+
+/-- **Exact impact of withdrawing evidence.** If the withdrawn items rest on nothing else, a claim is
+still supported exactly when it was supported before and neither is, nor rests on, a withdrawn item. -/
+theorem withdraw_iff {gone : List Nat} (leaf : ∀ e ∈ gone, ∀ y, (e, y) ∉ a.arrows) {x : Nat} :
+    (a.withdraw gone).Supported x ↔
+      a.Supported x ∧ ∀ e ∈ gone, x ≠ e ∧ ¬ a.Reaches x e := by
+  constructor
+  · intro h
+    induction h with
+    | @intro x dev _ ih =>
+      have dev' : a.Developed x := dev.imp (fun h => (List.mem_filter.mp h).1) id
+      refine ⟨.intro dev' fun y hy => (ih y hy).1, fun e he => ⟨?_, ?_⟩⟩
+      · rintro rfl
+        rcases dev with h | ⟨y, hy⟩
+        · have := (List.mem_filter.mp h).2
+          simp [he] at this
+        · exact leaf _ he y hy
+      · intro path
+        cases path with
+        | direct arrow => exact ((ih _ arrow).2 e he).1 rfl
+        | onward arrow rest => exact ((ih _ arrow).2 e he).2 rest
+  · rintro ⟨h, clear⟩
+    induction h with
+    | @intro x dev _ ih =>
+      refine .intro ?_ fun y hy => ih y hy fun e he =>
+        ⟨fun eq => (clear e he).2 (eq ▸ .direct hy), fun path => (clear e he).2 (.onward hy path)⟩
+      refine dev.imp (fun h => List.mem_filter.mpr ⟨h, ?_⟩) id
+      have : x ∉ gone := fun hx => (clear x hx).1 rfl
+      simp [this]
+
+/-- The claims that lose support are exactly the supported ones that are, or rest on, a withdrawn item. -/
+theorem lost_iff {gone : List Nat} (leaf : ∀ e ∈ gone, ∀ y, (e, y) ∉ a.arrows) {x : Nat} :
+    (a.Supported x ∧ ¬ (a.withdraw gone).Supported x) ↔
+      a.Supported x ∧ ∃ e ∈ gone, x = e ∨ a.Reaches x e := by
+  rw [withdraw_iff leaf]
+  constructor
+  · rintro ⟨h, no⟩
+    refine ⟨h, Classical.byContradiction fun none => no ⟨h, fun e he => ⟨?_, ?_⟩⟩⟩
+    · exact fun eq => none ⟨e, he, .inl eq⟩
+    · exact fun path => none ⟨e, he, .inr path⟩
+  · rintro ⟨h, e, he, hit⟩
+    exact ⟨h, fun ⟨_, clear⟩ => hit.elim (clear e he).1 (clear e he).2⟩
 
 end Argument
 end WebGMELean

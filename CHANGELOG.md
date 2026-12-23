@@ -38,6 +38,9 @@ First release, to become 0.1.0.
 - `connectedStd` and `reachableStd`, which read the `src` and `dst` of a connection, directed or undirected as the rule says, and
   `reachableBy` for chains of a pointer. Reaching is proved once for every model (`WebGMELean.Reach`).
 - Functions written in Lean, given to rules by a theory on the server. Theories can be kept in one folder per project kind.
+- When a `supported` rule is broken, the proof now says that the list of places is complete: every element without support rests on one
+  of them.
+- A `supported` rule gets a second theorem for every model: which elements lose support when evidence is no longer accepted.
 - After each rule, the check asks Lean what the proof rests on. A proof that needs `sorry` or an axiom of its own gets no verdict.
 - `never` and `eventually` beside `always`, over the runs that a theory declares for a language. Discrete runs are a start and a
   step concept, with no Lean: `theories/StateChart/StatechartRuns.json` comes with webgme-lean. A language without runs gets *Not

@@ -242,6 +242,7 @@ shapes, a second theorem is generated that is about every model of the metamodel
 | --- | --- | --- |
 | `exists p in P: ...`, also as one side of `or` | `X_without_P` | If one P is taken away, the items left with nothing are exactly those that it alone served |
 | `supported(...)` | `X_means` | The rule holds exactly when every chain of support ends in evidence and none is a circle |
+| | `X_withdrawn` | If some evidence is no longer accepted, the elements that lose support are exactly the supported ones that rest on it |
 | `one p in P: ...` | `X_one_P` | There is such a P, and any two are the same |
 | `unique(c, attr)` | `X_identifies` | Elements with the same value are the same element |
 
@@ -267,6 +268,8 @@ template. Lean does not check that it says the same as the theorem.
 Limits:
 - The theorem starts from the rule. It says nothing about a model that breaks the rule, except for
   `X_means`, which holds in both directions when the rule is a plain `forall ...: supported(...)`.
+  `X_withdrawn` does not need the rule, so it also holds in a model that breaks it.
+- `X_withdrawn` assumes that no arrow starts at the withdrawn evidence, and says nothing about other edits.
 - "Taken away" means left out of the list of P. What else a deletion in WebGME does is not stated.
 - `X_one_P` assumes that the list of P has no repetition.
 
@@ -352,13 +355,15 @@ kept. So after a check that finds something broken, Lean runs once more on `Verd
 | --- | --- |
 | `X_holds` | this model satisfies X |
 | `X_broken` | this model does not satisfy X (`¬ X checkedModel`) |
-| `X_broken_at` | the elements that break X are exactly these; for `supported`, that none of these is supported |
+| `X_broken_at` | the elements that break X are exactly these; for `supported`, that support breaks off at each of these, and that every element without support rests on one of them |
 
 Lean accepts the whole file without an error, so one file holds every verdict, the rules of the META included. Anyone can check it again.
 `exists` and `count` have no `X_broken_at`, since no single element is at fault.
 
-- For `supported`, the places named are where the support breaks off. That each of them is unsupported is proved, that the list is
-  complete is not. An independent script found the same places on two real models.
+- For `supported`, the places named are where the support breaks off, not every element above them. Support breaks off at an element
+  without support if nothing real below it lacks support (`BreaksAt`), or if it is on a circle. The theorem says that this is so for each place named,
+  and that no element is left unexplained: each one the rule asks about is supported, or is one of these places, or rests on one.
+  `mem_faults` in `WebGMELean.Argument` says, for every model, that the list the check prints is exact.
 - The second run has its own limit of 5 minutes. If it ends early, the verdict stands and the record says that the proof is missing
   (`proofError`; `refutedBy` and `locatedBy` name what was accepted).
 - It takes about as long as the check. On an argument of 9,497 elements it took 82 s after a check of 47 s.
