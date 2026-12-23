@@ -87,6 +87,59 @@ function statechart() {
         nodes: model.nodes, text: text, types: types, theories: given});
 }
 
+// A chart for rules about runs: init -> a (no event, so forced), a -> a, a -> end. `given` changes the settings of the runs.
+var RUN_RULES = 'constraintset S for StateChart\nuses StatechartRuns\n' +
+    'constraint A [error]\nalways active.name != "x"\n' +
+    'constraint N [error]\nnever active.name == ""\n' +
+    'constraint E [error]\neventually (exists e in EndState: e == active)\n' +
+    'constraint F [error]\neventually active.name == "a"\n';
+
+function runChart(given) {
+    var folder = path.join(__dirname, '../../examples/statechart');
+    var metamodel = JSON.parse(fs.readFileSync(path.join(folder, 'metamodel.json'), 'utf8'));
+    var runsFile = path.join(__dirname, '../../theories/StateChart/StatechartRuns.json');
+    var dir = fs.mkdtempSync(path.join(os.tmpdir(), 'agree-runs-'));
+    var dsl = leanFix.generateDomainDSL(metamodel);
+    var types = {};
+    var saved = process.env.WEBGME_LEAN_THEORIES;
+    var given2;
+    function node(id, metaType, extra) {
+        return Object.assign({id: id, name: id.split('/').pop(), metaType: metaType, attributes: {name: id.split('/').pop()}, sets: {},
+            pointers: {}, children: []}, extra);
+    }
+    function step(id, src, dst, event) {
+        return node(id, 'Transition', {attributes: {name: id.split('/').pop(), event: event, guard: ''}, pointers: {src: src, dst: dst}});
+    }
+    var children = [node('/c/init', 'InitState'), node('/c/a', 'State'), node('/c/end', 'EndState'),
+        step('/c/t0', '/c/init', '/c/a', ''), step('/c/t1', '/c/a', '/c/a', 'e'), step('/c/t2', '/c/a', '/c/end', 'e')];
+    var nodes = [node('/c', 'StateChart', {children: children.map(function (item) { return item.id; })})].concat(children);
+    dsl.typeDefinitions.forEach(function (type) { types[type.name] = type; });
+    fs.mkdirSync(path.join(dir, 'StateChart'));
+    fs.writeFileSync(path.join(dir, 'StateChart', 'StatechartRuns.json'), JSON.stringify({scope: 'StateChart',
+        runs: Object.assign({}, JSON.parse(fs.readFileSync(runsFile, 'utf8')).runs, given)}));
+    process.env.WEBGME_LEAN_THEORIES = dir;
+    try {
+        given2 = theories.forText(RUN_RULES, 'StateChart');
+    } finally {
+        if (saved === undefined) {
+            delete process.env.WEBGME_LEAN_THEORIES;
+        } else {
+            process.env.WEBGME_LEAN_THEORIES = saved;
+        }
+        fs.rmSync(dir, {recursive: true});
+    }
+    return leanCheck.buildProgram({domainSource: leanFix.generateLeanTypes(dsl), scopeType: 'StateChart', rootId: '/c',
+        nodes: nodes, text: RUN_RULES, types: types, theories: given2});
+}
+
+// The settings tried, and the verdicts on the rules of runChart.
+var RUN_SETTINGS = [
+    {given: {}, verdicts: {A: 'holds', N: 'holds', E: 'broken', F: 'holds'}},
+    {given: {loops: 'fair'}, verdicts: {A: 'holds', N: 'holds', E: 'holds', F: 'holds'}},
+    {given: {progress: 'forced', loops: 'dropped'}, verdicts: {A: 'holds', N: 'holds', E: 'broken', F: 'holds'}},
+    {given: {progress: {steps: 2}}, verdicts: {A: 'holds', N: 'holds', E: 'broken', F: 'holds'}}
+];
+
 // A safety argument in small: claims, evidence, links, and references that stand for a claim.
 function concept(pathOf, name, extra) {
     return Object.assign({
@@ -232,8 +285,8 @@ describe('the translation check (X_agrees)', function () {
             UniqueStateNames: 'proved', InitialStateExists: 'proved', TransitionHasSource: 'proved', TransitionHasTarget: 'proved',
             NoSelfLoopOnInitial: 'proved', EndStateNoOutgoing: 'proved', StatesEntered: 'proved', NoDuplicateTransitions: 'proved',
             StatesEnteredAgain: 'not covered', AllReachable: 'not covered', OneChart: 'not covered', NoDeadEnd: 'not covered',
-            LeadsSomewhere: 'proved', NamesDifferFromSiblings: 'not covered', NoRunStuck: 'not covered',
-            RunsMeetNamedStates: 'not covered'
+            LeadsSomewhere: 'proved', NamesDifferFromSiblings: 'not covered', NoRunStuck: 'proved',
+            RunsMeetNamedStates: 'proved'
         });
         program.agreements.filter(function (item) { return !item.covered; }).forEach(function (item) {
             assert.ok(item.reason, item.name);
@@ -261,6 +314,26 @@ describe('the translation check (X_agrees)', function () {
         var program = coverage();
         assert.strictEqual(program.ok, true, program.error);
         assert.deepStrictEqual(statusOf(agree(program)), COVERAGE_PROVED);
+    });
+
+    it('proves always, never and eventually over runs, with every setting of progress and loops', function () {
+        RUN_SETTINGS.forEach(function (item) {
+            var program = runChart(item.given);
+            assert.strictEqual(program.ok, true, program.error);
+            assert.deepStrictEqual(statusOf(agree(program)), {A: 'proved', N: 'proved', E: 'proved', F: 'proved'},
+                JSON.stringify(item.given));
+        });
+    });
+
+    it('refuses a rule about runs when the generated steps go the wrong way', function () {
+        var found = statusOf(agree(runChart({loops: 'fair'}), function (source) {
+            // Only in the rules themselves; the facts still say what the raw model's steps are.
+            return source.split('\n').map(function (line) {
+                return line.indexOf('  (WebGMELean.Runs.') === 0 ? line.split('(_c._pointers.lookup "src") (_c._pointers.lookup "dst")')
+                    .join('(_c._pointers.lookup "dst") (_c._pointers.lookup "src")') : line;
+            }).join('\n');
+        }));
+        assert.deepStrictEqual(found, {A: 'failed', N: 'failed', E: 'failed', F: 'failed'});
     });
 
     it('refuses supported(...) when the generated argument follows links the wrong way', function () {
@@ -334,6 +407,18 @@ describe('verdicts derived from what the rules mean (X_holds_by_meaning)', funct
         }));
         assert.strictEqual(changed.Implemented, 'failed');
         assert.strictEqual(changed.UsesFn, 'proved');
+    });
+
+    it('derives verdicts on runs from the model as WebGME reports it, with every setting, and refuses a changed step', function () {
+        RUN_SETTINGS.forEach(function (item) {
+            assert.deepStrictEqual(statusOf(meaning(runChart(item.given), item.verdicts)), {A: 'proved', N: 'proved', E: 'proved',
+                F: 'proved'}, JSON.stringify(item.given));
+        });
+        var changed = statusOf(meaning(runChart({loops: 'fair'}), RUN_SETTINGS[1].verdicts, function (body) {
+            // In the raw model, a -> end leads back to a.
+            return body.replace('("dst", (.node 0x2f632f656e64))', '("dst", (.node 0x2f632f61))');
+        }));
+        assert.deepStrictEqual(changed, {A: 'failed', N: 'failed', E: 'failed', F: 'failed'});
     });
 
     it('derives supported(...) and unique, holding and broken, for a safety argument', function () {

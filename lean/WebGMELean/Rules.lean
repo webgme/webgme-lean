@@ -1,4 +1,5 @@
 import WebGMELean.Argument
+import WebGMELean.Runs
 
 /-!
 # What a rule means
@@ -10,7 +11,8 @@ proposition must agree with `Holds` for its `Rule` (Task 2), and the generated m
 (Task 3).
 
 Forms: `forall`, `exists`, `one`, `where`, `and`, `or`, `not`, `implies`, `==`, `!=`, attributes,
-pointers, `null`, `isSet`, `in` a set, `T`, `descendants(T)`, `unique` and `supported`.
+pointers, `null`, `isSet`, `in` a set, `T`, `descendants(T)`, `unique`, `supported`, and `always`, `never` and
+`eventually` over the runs a theory declares.
 
 How values are read, as docs/lean-encoding.md documents them:
 
@@ -32,6 +34,12 @@ How values are read, as docs/lean-encoding.md documents them:
 * `unique(c, a)`: no two distinct elements of `c` have the same value of `a`.
 * `one x in c where w: b`: exactly one element of `c` meets `w` and `b`.
 * `x in y[S]`: `x` is among the members of set `S` of `y`, as WebGME lists them.
+* `always P`, `never P`, `eventually P` over discrete runs (`RunsDecl`): the starts are the start elements below
+  the scope, a step is a step element below the scope whose `src` and `dst` both lead to elements of the checked
+  part, and it is forced when the theory's attribute reads as the theory's value. `P` is asked of the states
+  that are elements of the state concept below the scope: `always P` holds when every such state a run reaches
+  meets `P`, `eventually P` when every run comes to such a state that meets it. Which runs count is in
+  `Runs.lean`. `never P` is `always (not P)`.
 
 Only Lean's core library is used.
 -/
@@ -282,6 +290,19 @@ def target (n : Nat) (p : String) : Val :=
 
 /-! ## The language -/
 
+/-- The runs that a language's theory declares (docs/always.md). -/
+structure RunsDecl where
+  /-- The concept of the elements a run starts at. -/
+  start : String
+  /-- The concept of a step, with pointers `src` and `dst`. -/
+  step : String
+  /-- The concept of the states a rule asks about. -/
+  state : String
+  /-- A step is forced when this attribute reads as this value. -/
+  forced : Option (String × Val)
+  progress : Runs.Progress
+  loops : Runs.Loops
+
 /-- Variables are numbered from the innermost quantifier out (de Bruijn); the scope is the last. -/
 inductive Term
   | var (i : Nat)
@@ -321,6 +342,10 @@ inductive Rule
   | supported (t scope : Term) (link leaf : String) (ref : Option (String × String))
   /-- `unique(c, a)`: no two distinct elements of `c` have the same value of attribute `a`. -/
   | unique (c : Coll) (a : String)
+  /-- `always b` over the runs `d` of the elements below `scope`; `b` reads the state as variable 0. -/
+  | always (d : RunsDecl) (scope : Term) (b : Rule)
+  /-- `eventually b` over the runs `d` of the elements below `scope`; `b` reads the state as variable 0. -/
+  | eventually (d : RunsDecl) (scope : Term) (b : Rule)
 
 def evalT (env : List Nat) : Term → Val
   | .var i => match env[i]? with
@@ -391,6 +416,31 @@ def argument (depth : Nat) (env : List Nat) (scope : Term) (link leaf : String)
     | none => []
   evidence := evalC M m depth env (.descendants leaf scope)
 
+/-- A step from its `src` to its `dst`; none when either leads nowhere in the checked part. -/
+def runArrow (l : Nat) : Option (Nat × Nat) :=
+  match endOf m (m (.ptr l "src")), endOf m (m (.ptr l "dst")) with
+  | some s, some t => some (s, t)
+  | _, _ => none
+
+/-- The step `l` is forced. -/
+def isForced (d : RunsDecl) (l : Nat) : Bool :=
+  match d.forced with
+  | some (a, v) => (attrOf M m l a).same v
+  | none => false
+
+/-- The steps of the runs `d` below `scope`. -/
+def runGraph (depth : Nat) (env : List Nat) (d : RunsDecl) (scope : Term) : Runs.Graph where
+  steps := (evalC M m depth env (.descendants d.step scope)).filterMap (runArrow m)
+  forced := ((evalC M m depth env (.descendants d.step scope)).filter (isForced M m d)).filterMap (runArrow m)
+
+/-- Where the runs `d` below `scope` start. -/
+def runStarts (depth : Nat) (env : List Nat) (d : RunsDecl) (scope : Term) : List Nat :=
+  evalC M m depth env (.descendants d.start scope)
+
+/-- The states a rule about the runs `d` below `scope` asks about. -/
+def runStates (depth : Nat) (env : List Nat) (d : RunsDecl) (scope : Term) : List Nat :=
+  evalC M m depth env (.descendants d.state scope)
+
 /-- `x` is supported in `a`, when `x` is an element. -/
 def SupportedAt (a : Links) : Val → Prop
   | .node x => a.Supported x
@@ -425,6 +475,10 @@ def Holds (depth : Nat) : List Nat → Rule → Prop
   | env, .inSet t s set => inSet M m env t s set = true
   | env, .supported t s l e r => SupportedAt (argument M m depth env s l e r) (evalT M m env t)
   | env, .unique c a => Distinct (evalC M m depth env c) (fun n => attrOf M m n a)
+  | env, .always d s b => Runs.Always (runGraph M m depth env d s) (runStarts M m depth env d s) d.progress d.loops
+      fun k => k ∈ runStates M m depth env d s → Holds depth (k :: env) b
+  | env, .eventually d s b => Runs.Eventually (runGraph M m depth env d s) (runStarts M m depth env d s) d.progress d.loops
+      fun k => k ∈ runStates M m depth env d s ∧ Holds depth (k :: env) b
 
 /-- Whether a rule holds can be computed, so `decide` settles it for a given model. -/
 def decHolds (depth : Nat) : (env : List Nat) → (r : Rule) → Decidable (Holds M m depth env r)
@@ -467,6 +521,12 @@ def decHolds (depth : Nat) : (env : List Nat) → (r : Rule) → Decidable (Hold
   | env, .supported t s l e r =>
     inferInstanceAs (Decidable (SupportedAt (argument M m depth env s l e r) (evalT M m env t)))
   | env, .unique c a => inferInstanceAs (Decidable (Distinct (evalC M m depth env c) (fun n => attrOf M m n a)))
+  | env, .always d s b =>
+    have := fun k => decHolds depth (k :: env) b
+    Runs.decAlways _ _ _ _ (fun k => k ∈ runStates M m depth env d s → Holds M m depth (k :: env) b)
+  | env, .eventually d s b =>
+    have := fun k => decHolds depth (k :: env) b
+    Runs.decEventually _ _ _ _ (fun k => k ∈ runStates M m depth env d s ∧ Holds M m depth (k :: env) b)
 
 instance (depth : Nat) (env : List Nat) (r : Rule) : Decidable (Holds M m depth env r) :=
   decHolds M m depth env r

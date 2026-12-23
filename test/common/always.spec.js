@@ -139,6 +139,44 @@ describe('always(...) (docs/always.md)', function () {
         assert.throws(function () { constraintCheck.parseText('constraintset S for Plant\nuses ../secret\n'); });
     });
 
+    it('checks that what the theory reads is what WebGME holds, and refuses a raw model that differs', function () {
+        process.env.WEBGME_LEAN_THEORIES = path.join(__dirname, 'theories');
+        var built = build(HEADER + rule('Dry', 'forall x in Tank: always abs(x.h) <= 2'), {a: [1, 0.5], b: [0.5, 1]});
+        assert.ok(built.program.ok, built.program.error);
+        assert.strictEqual(spawnSync('lake', ['build', 'WebGMELean.RulesFacts', 'WebGMELean.Always', 'WebGMELean.Network'],
+            {cwd: LEAN_DIR}).status, 0);
+        function inputs(change) {
+            var program = built.program;
+            var ns = program.namespace;
+            var module = leanCheck.meaningModule(program, {Dry: 'holds'}, 'Generated.Check');
+            var head = module.source.split('namespace ' + ns + '\n\n')[0] + 'namespace ' + ns + '\n\n';
+            var body = module.source.slice(head.length).replace(new RegExp('\nend ' + ns + '\n$'), '');
+            var before = 'import WebGMELean.RulesFacts\n' + program.source.replace(new RegExp('end ' + ns + '\n$'), '') + '\n';
+            var shift = before.split('\n').length - head.split('\n').length;
+            var dir = fs.mkdtempSync(path.join(os.tmpdir(), 'always-'));
+            try {
+                var run = lean(before + (change ? change(body) : body) + '\nend ' + ns + '\n', dir, 'meaning.lean');
+                return leanCheck.meaningResults(program, {Dry: 'holds'}, {facts: module.facts.map(function (fact) {
+                    return Object.assign({}, fact, {line: fact.line + shift});
+                })}, run.stdout)[0];
+            } finally {
+                fs.rmSync(dir, {recursive: true});
+            }
+        }
+        var found = inputs();
+        assert.strictEqual(found.status, 'inputs proved', JSON.stringify(found));
+        assert.ok(/the theory Leaks is trusted; what it reads is checked/.test(found.reason), found.reason);
+        var changed = inputs(function (body) {
+            // In the raw model, tank a starts higher than the generated one says.
+            return body.replace('("level", (.num (1)))', '("level", (.num (1.5)))');
+        });
+        assert.strictEqual(changed.status, 'inputs failed', JSON.stringify(changed));
+        process.env.WEBGME_LEAN_THEORIES = folder;
+        if (folder === undefined) {
+            delete process.env.WEBGME_LEAN_THEORIES;
+        }
+    });
+
     it('leaves "always" and "uses" free as names', function () {
         var built = build('constraintset S for Plant\n' + rule('A', 'forall always in Tank: forall uses in Tank: always.name == uses.name'), {});
         assert.ok(built.program.ok, built.program.error);

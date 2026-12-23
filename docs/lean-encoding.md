@@ -288,9 +288,12 @@ These are in `Agree.lean`, which names no model, so it is checked again only whe
 change. `evidence.json` holds the outcome per rule under `translation`: `proved`, `failed` (a generator error), or
 `not covered`, with the form that is not covered yet. Covered now: `forall`, `exists`, `one`, `where`, `and`, `or`,
 `not`, `implies`, `==` and `!=` on attributes, elements and pointers (also pointers to several concepts), `null`,
-`isSet`, `x in y[Set]`, `T`, `descendants(T)`, `descendants(T, x)`, `unique` and `supported`. `one` means exactly one
-element meets the condition; `x in y[Set]` means `x` is among the members WebGME lists for the set (`model.json`
-`sets`, which `_raw` also holds).
+`isSet`, `x in y[Set]`, `T`, `descendants(T)`, `descendants(T, x)`, `unique`, `supported`, and `always`, `never` and
+`eventually` over discrete runs, with every setting of `progress` and `loops` ([always.md](always.md#which-runs-count)).
+`one` means exactly one element meets the condition; `x in y[Set]` means `x` is among the members WebGME lists for the
+set (`model.json` `sets`, which `_raw` also holds). For runs, the facts are that the start, step and state elements are
+the same nodes, and that each step leads between the same nodes and is forced or not alike; what a run is, and which
+runs count, is in `lean/WebGMELean/Runs.lean`.
 
 After the check, the facts of `X_faithful` are also proved for the model at hand (Task 3), so the verdict becomes a
 statement about the model as WebGME reports it:
@@ -307,7 +310,10 @@ These are in `Meaning.lean`, which imports the checked model: `Check.lean` when 
 where every verdict is a theorem (the plugin keeps the one it checked as a module, with `lean -o`). `evidence.json`
 holds the outcome per rule under `meaning`: `proved`, with the theorem; `failed`, naming the facts Lean did not accept
 (the raw model and the generated one differ there, which is a generator error); `not covered`; or `not checked`, when
-there was no verdict theorem to start from. The verdict itself does not depend on this step, and the option
+there was no verdict theorem to start from. A rule about continuous runs rests on its theory, whose equations are the
+expert's and stay trusted; what the theory can read is checked instead: `X_reads` states that for the scope and each
+concept in the theory's `reads`, the elements are the same nodes and each has the same attributes, pointers and parent
+as in `_raw`, and `X_reads_raw` proves it for the model. Its outcome is `inputs proved` or `inputs failed`. The verdict itself does not depend on this step, and the option
 "Derive verdicts from the rules' meaning" (`byMeaning`) turns it off.
 
 With the option "Read the model twice" (`compareReading`, off by default), the plugin also reads the model from the
@@ -319,8 +325,9 @@ differences. `evidence.json` records `reading` (nodes compared, seconds); null w
 large project takes time (about 30 s for the self-driving car project), hence the option.
 
 What is still trusted: WebGME's export and storage format, as the second reader reads it (a test, not a proof), the
-rule parser (Task 5), and `Rules.lean` as the definition of what a rule means. A fact about a decimal attribute is
-not proved, since Lean cannot decide equality of floating-point numbers; such a rule reports `failed`.
+rule parser (Task 5), `Rules.lean` and `Runs.lean` as the definition of what a rule means, and for continuous runs the
+theory's equations. Decimal attributes are compared exactly: a `Float` is a value with decidable equality in Lean's
+logic, so the kernel decides such facts.
 
 ## Checking constraints only
 

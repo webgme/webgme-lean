@@ -46,7 +46,9 @@ not shown either: a law says what is kept at every moment, not what is reached.
     "start": "InitState",
     "step": "Transition",
     "state": {"name": "active", "of": "State"},
-    "progress": "a state with a transition out of it does not stay forever"
+    "progress": "events",
+    "loops": "kept",
+    "forced": {"attribute": "event", "is": ""}
   }
 }
 ```
@@ -67,17 +69,49 @@ eventually (exists e in EndState: e == active)
 
 | Rule | In Lean |
 | --- | --- |
-| `always P` | for every `active` that is a start or that a chain of steps leads to from a start, P: `reachableStd` with its proof (`WebGMELean/Reach.lean`) |
-| `eventually P` | for every start, `Argument.Supported`, with the states that meet P as the ends and no step out of them: every run comes to such a state, and none ends or goes round in a circle before. The theorem `R_means` says this for every model |
+| `always P` | `Runs.Always`: in every run, every state that is an `active` meets P |
+| `never P` | `always not P` |
+| `eventually P` | `Runs.Eventually`: every run comes to an `active` that meets P. The theorem `R_means` says what that amounts to with the settings, for every model |
+
+A run is defined once, in `lean/WebGMELean/Runs.lean`, as a sequence of states: it starts at a start, each next state is a step
+away, it stops only where the settings let it, and it may go on forever. `Always` and `Eventually` range over all such runs. For
+each setting the file proves, for every graph of steps, a description that Lean can compute (`always_iff`, `eventually_iff`,
+`eventually_fair_iff`, ...), and that the procedure computing it is right (`alwaysB_iff`, `eventuallyB_iff`). So a verdict is a
+fact about the runs, not about the procedure.
 
 A broken `always` or `never` names the states that a run reaches and that break the rule. A broken `eventually` names where runs
-escape: a state where a run stops, or the states of a circle that avoids P.
+escape: a state where a run stops, or the states of a circle that avoids P (with loops fair: a part of the chart that P cannot be
+reached from). When neither names anything, as with a bound on steps, it names the starts it fails from.
+
+#### Which runs count
+
+Two settings of `runs` say which runs count. They change only `eventually`, and with loops dropped `always`; the default is
+the reading above.
+
+| `progress` | A run may stop | `eventually P` then says |
+| --- | --- | --- |
+| `"events"` (default) | only where no step leads out: some event always comes | under normal behavior, P is reached |
+| `"forced"` | anywhere, unless a forced step leads out | P is reached even if no input ever arrives |
+| `{"steps": N}` | after N steps, or earlier where no step leads out | P is reached within N steps |
+
+| `loops` | Runs that go on forever |
+| --- | --- |
+| `"kept"` (default) | all count: a circle that avoids P breaks `eventually P` |
+| `"fair"` | count if, passing a state again and again, they take each step out of it again and again. A circle with a way out no longer breaks `eventually`; one without does |
+| `"dropped"` | do not count |
+
+`forced` says which steps are forced, by an attribute and its value: for a statechart, a transition without an event. It is
+needed with `progress: "forced"`.
+
+With loops dropped, a start from which every run goes on forever leaves nothing to check, and the rule would hold for no reason.
+The rule is then not shown, with "no runs are left", never Holds.
 
 **Guards and events are not read.** Every transition may fire. A rule that holds then holds for the real chart too, since its runs are
 among these. A broken rule means "reached, unless a guard prevents it".
 
-**Progress.** `eventually` assumes that a run does not stay forever in a state with a step out of it, and that a run that stops has
-stopped where it is. A language whose states may wait forever needs another reading; `progress` says which one a theory assumes.
+The translation check covers these rules, with every setting: Lean proves that the generated proposition says what the rule
+means in `lean/WebGMELean/Rules.lean`, and the verdict is derived again from the model as WebGME reports it
+([lean-encoding.md](lean-encoding.md#is-the-generated-lean-what-the-rule-says)).
 
 ### Continuous runs
 
@@ -96,6 +130,11 @@ forall c in Capacitor: always abs(c.v) <= 5
 | --- | --- | --- |
 | an expert of the domain | the theory: the equations, and a law that Lean proves from them | once for a language |
 | anyone | rules with `always` | for any model |
+
+The theory reads the generated model: its parts, connections and values. What it can read is checked for each model: for the
+scope and each concept in the theory's `reads`, the elements are the same nodes as WebGME holds, with the same attributes,
+pointers and parent (`X_reads`, proved as `X_reads_raw`; the outcome under `meaning` is `inputs proved`). The equations
+themselves stay trusted.
 
 ## The form of a rule about quantities
 

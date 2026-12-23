@@ -21,13 +21,13 @@ var metamodel = JSON.parse(fs.readFileSync(path.join(__dirname, '../../examples/
 var HEADER = 'constraintset S for StateChart\nuses StatechartRuns\n';
 
 /**
- * A chart /c: `init` is the InitState, `ends` are EndStates, every other name in `steps` ('a>b') is a State. `alone` adds states
- * that no transition touches.
+ * A chart /c: `init` is the InitState, `ends` are EndStates, every other name in `steps` ('a>b') is a State. A step 'a>b!' has no
+ * event, so it is forced. `alone` adds states that no transition touches.
  */
 function chart(steps, ends, alone) {
     var names = ['init'];
     steps.concat(alone || []).forEach(function (step) {
-        step.split('>').forEach(function (name) {
+        step.replace('!', '').split('>').forEach(function (name) {
             if (names.indexOf(name) === -1) {
                 names.push(name);
             }
@@ -41,8 +41,9 @@ function chart(steps, ends, alone) {
         return node('/c/' + name, name === 'init' ? 'InitState' : (ends || []).indexOf(name) !== -1 ? 'EndState' : 'State');
     });
     var transitions = steps.map(function (step, i) {
-        var ends2 = step.split('>');
-        return node('/c/t' + i, 'Transition', {attributes: {event: 'e', guard: ''}, pointers: {src: '/c/' + ends2[0], dst: '/c/' + ends2[1]}});
+        var ends2 = step.replace('!', '').split('>');
+        return node('/c/t' + i, 'Transition', {attributes: {event: step.indexOf('!') === -1 ? 'e' : '', guard: ''},
+            pointers: {src: '/c/' + ends2[0], dst: '/c/' + ends2[1]}});
     });
     var children = states.concat(transitions);
     return [node('/c', 'StateChart', {children: children.map(function (item) { return item.id; })})].concat(children);
@@ -156,12 +157,94 @@ describe('runs: always, never, eventually (docs/always.md#runs)', function () {
             assert.ok(/every run from it reaches a State that meets the condition/.test(program.general[0].meaning));
             var dir = fs.mkdtempSync(path.join(os.tmpdir(), 'runs-'));
             var file = path.join(dir, 'General.lean');
-            fs.writeFileSync(file, 'import WebGMELean.Argument\nimport WebGMELean.Reach\n' + [program.domainModule, program.constraintsModule,
+            fs.writeFileSync(file, 'import WebGMELean.Argument\nimport WebGMELean.Reach\nimport WebGMELean.Runs\n' + [program.domainModule, program.constraintsModule,
                 program.generalModule].join('\n').replace(/^import .*$/gm, ''));
             var run = lean(file);
             fs.rmSync(dir, {recursive: true});
             assert.strictEqual(run.status, 0, run.log);
             assert.ok(!/sorryAx|error/.test(run.log), run.log);
+        });
+    });
+
+    describe('which runs count: progress and loops', function () {
+        // The runs of StatechartRuns.json with other settings, for the time of fn.
+        function settings(given, fn) {
+            var dir = fs.mkdtempSync(path.join(os.tmpdir(), 'runs-'));
+            var runs = JSON.parse(fs.readFileSync(path.join(THEORIES, 'StateChart', 'StatechartRuns.json'), 'utf8')).runs;
+            fs.mkdirSync(path.join(dir, 'StateChart'));
+            fs.writeFileSync(path.join(dir, 'StateChart', 'StatechartRuns.json'),
+                JSON.stringify({scope: 'StateChart', runs: Object.assign({}, runs, given)}));
+            process.env.WEBGME_LEAN_THEORIES = dir;
+            try {
+                return fn();
+            } finally {
+                process.env.WEBGME_LEAN_THEORIES = THEORIES;
+                fs.rmSync(dir, {recursive: true});
+            }
+        }
+        // init -> a, a -> a, a -> end: a run may stay at a forever. init -> a has no event.
+        var waits = chart(['init>a!', 'a>a', 'a>end'], ['end']);
+        var reachEnd = 'eventually active.name == "end"';
+
+        it('keeps loops by default: a run round a circle breaks eventually, and the circle is named', function () {
+            assert.deepStrictEqual(check(waits, reachEnd), ['/c/a']);
+        });
+        it('with loops fair, a circle that can be left does not break eventually', function () {
+            assert.strictEqual(settings({loops: 'fair'}, function () { return check(waits, reachEnd); }), 'proved');
+        });
+        it('with loops fair, a circle that cannot be left still does, and is named', function () {
+            var trapped = chart(['init>a', 'a>b', 'b>a', 'init>end'], ['end']);
+            assert.deepStrictEqual(settings({loops: 'fair'}, function () { return check(trapped, reachEnd); }), ['/c/a', '/c/b']);
+        });
+        it('with loops dropped, runs that go on forever do not count', function () {
+            assert.strictEqual(settings({loops: 'dropped'}, function () { return check(waits, reachEnd); }), 'proved');
+            assert.strictEqual(settings({loops: 'dropped'}, function () { return check(waits, 'always active.name != "x"'); }), 'proved');
+        });
+        it('with loops dropped and no run that ends, says nothing: not shown, not holds', function () {
+            var spins = chart(['init>a', 'a>a'], []);
+            var found = settings({loops: 'dropped'}, function () { return check(spins, reachEnd); });
+            assert.ok(/no runs are left/.test(found.notShown), JSON.stringify(found));
+        });
+        it('with progress forced, a run may wait where no forced step leads out, and that place is named', function () {
+            assert.deepStrictEqual(settings({progress: 'forced', loops: 'fair'}, function () { return check(waits, reachEnd); }), ['/c/a']);
+            assert.strictEqual(settings({progress: 'forced'}, function () {
+                return check(waits, 'eventually active.name == "a"');
+            }), 'proved');
+            assert.deepStrictEqual(settings({progress: 'forced'}, function () {
+                return check(chart(['init>a', 'a>end!'], ['end']), 'eventually active.name == "a"');
+            }), ['/c/init']);
+        });
+        it('with progress {steps: N}, a run has at most N steps', function () {
+            var line = chart(['init>a', 'a>b', 'b>end'], ['end']);
+            assert.strictEqual(settings({progress: {steps: 3}}, function () { return check(line, reachEnd); }), 'proved');
+            assert.deepStrictEqual(settings({progress: {steps: 2}}, function () { return check(line, reachEnd); }), ['/c/init']);
+            assert.strictEqual(settings({progress: {steps: 1}}, function () { return check(line, 'never active.name == "b"'); }), 'proved');
+            assert.deepStrictEqual(settings({progress: {steps: 2}}, function () { return check(line, 'never active.name == "b"'); }),
+                ['/c/b']);
+        });
+        it('has the theorem that says what eventually means with the settings', function () {
+            [{loops: 'fair'}, {loops: 'dropped'}, {progress: {steps: 2}}, {progress: 'forced'}].forEach(function (given) {
+                var program = settings(given, function () { return build(waits, HEADER + 'constraint R [error]\n' + reachEnd + '\n'); });
+                assert.strictEqual(program.ok, true, program.error);
+                assert.ok(/every run from it reaches a State that meets the condition/.test(program.general[0].meaning));
+                var dir = fs.mkdtempSync(path.join(os.tmpdir(), 'runs-'));
+                var file = path.join(dir, 'General.lean');
+                fs.writeFileSync(file, 'import WebGMELean.Argument\nimport WebGMELean.Reach\nimport WebGMELean.Runs\n' +
+                    [program.domainModule, program.constraintsModule, program.generalModule].join('\n').replace(/^import .*$/gm, ''));
+                var run = lean(file);
+                fs.rmSync(dir, {recursive: true});
+                assert.strictEqual(run.status, 0, JSON.stringify(given) + run.log);
+                assert.ok(!/sorryAx|error/.test(run.log), run.log);
+            });
+        });
+        it('says what is wrong with the settings', function () {
+            function said(given) {
+                return settings(given, function () { return build(waits, HEADER + 'constraint R [error]\n' + reachEnd + '\n').error; });
+            }
+            assert.ok(/progress is "events", "forced" or \{"steps": N\}/.test(said({progress: 'sometimes'})));
+            assert.ok(/loops is "kept", "fair" or "dropped"/.test(said({loops: 'never'})));
+            assert.ok(/which steps are forced/.test(said({progress: 'forced', forced: null})));
+            assert.ok(/attribute color, which Transition does not have/.test(said({forced: {attribute: 'color', is: ''}})));
         });
     });
 

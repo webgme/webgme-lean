@@ -18,6 +18,14 @@ First release, to become 0.1.0.
 - For rules of four common shapes, a proved statement of what the rule means in every model.
 - `isSet(x->p)`: the pointer is set, to a target or to null. WebGME tells a null pointer from an unset one; the Lean model now
   records both (`_nullPointers`). `x->p == null` keeps its meaning, "has no target", for both.
+- Which runs count is part of a language's runs: `progress` (`"events"`, the default; `"forced"`, a run may stop where no forced
+  step leads out; `{"steps": N}`) and `loops` (`"kept"`, the default; `"fair"`; `"dropped"`), with `forced` naming the forced
+  steps by an attribute and its value. `lean/WebGMELean/Runs.lean` defines a run once and proves, for every graph of steps, what
+  `always` and `eventually` amount to with each setting. With loops dropped and no run that ends, a rule is *Not shown*.
+- The translation check and the verdicts from the meaning cover `always`, `never` and `eventually` over discrete runs, with every
+  setting (`Rule.always`, `Rule.eventually` in `WebGMELean.Rules`). For continuous runs, what the theory reads of the model is
+  checked against WebGME for each model (`X_reads`, outcome `inputs proved`); the theory's equations stay trusted.
+- Facts about decimal attributes are proved too: `Val.ident` compares `Float`s exactly.
 - Option "Read the model twice" (`compareReading`): the model is also read from WebGME's export by a second reader that
   does not use WebGME's core (`src/common/rawProject.js`); no verdict if the readings differ. `evidence.json` records
   `reading`.
@@ -52,4 +60,7 @@ First release, to become 0.1.0.
 ### Changed
 
 - A rule with `always` in a set without a theory is *Not shown*, no longer refused.
+- Rules about discrete runs are generated as `Runs.Always` and `Runs.Eventually`, no longer as `reachableStd` and `supported`.
+  With the default settings they mean the same, and give the same verdicts and named places. The runs JSON now says `progress`
+  as a setting; the old free text is refused with the accepted values.
 - `reachableVia` and `connected` are replaced by `reachableStd` and `connectedStd`. The check says so when it meets them.

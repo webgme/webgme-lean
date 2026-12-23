@@ -121,6 +121,37 @@ theorem tagged : Holds M m5 3 [0] (.any (.children "Target" x) (.lit true) (.any
 theorem notAllTagged : ¬ Holds M m5 3 [0] (.all (.children "Target" x) (.lit true) (.any refs1 (.lit true) (.inSet (.var 1) (.var 0) "tags"))) := by
   decide
 
+-- Runs: chart 30 holds start 31, states 32 and 33, and steps 34 (31 -> 32, no event, so forced), 35 (32 -> 32),
+-- 36 (32 -> 33) and 37 (32 -> nowhere). A run can stay at 32 forever.
+def m6 : Model
+  | .chain 30 => .strs ["Chart", "FCO"]
+  | .chain 31 => .strs ["Init", "State", "FCO"]
+  | .chain 32 | .chain 33 => .strs ["State", "FCO"]
+  | .chain 34 | .chain 35 | .chain 36 | .chain 37 => .strs ["Step", "FCO"]
+  | .kids 30 => .nodes [31, 32, 33, 34, 35, 36, 37]
+  | .attr 33 "name" => .str "end"
+  | .attr 35 "event" | .attr 36 "event" | .attr 37 "event" => .str "e"
+  | .ptr 34 "src" => .node 31
+  | .ptr 34 "dst" => .node 32
+  | .ptr 35 "src" | .ptr 35 "dst" | .ptr 36 "src" | .ptr 37 "src" => .node 32
+  | .ptr 36 "dst" => .node 33
+  | _ => .unset
+def runsWith (p : WebGMELean.Runs.Progress) (l : WebGMELean.Runs.Loops) : RunsDecl :=
+  ⟨"Init", "Step", "State", some ("event", .str ""), p, l⟩
+def isEnd : Rule := .eq (.attr x "name") (.lit (.str "end"))
+-- The step that leads nowhere is no step: from 32 the runs go to 32 or 33.
+theorem stepsRead : (runGraph M m6 1 [30] (runsWith .events .kept) (.var 0)).steps = [(31, 32), (32, 32), (32, 33)] := by decide
+theorem forcedRead : (runGraph M m6 1 [30] (runsWith .events .kept) (.var 0)).forced = [(31, 32)] := by decide
+-- `always`: every reached state is a State; `never` the end: broken, since a run reaches it.
+theorem alwaysState : Holds M m6 1 [30] (.always (runsWith .events .kept) (.var 0) (.lit true)) := by decide
+theorem endReached : ¬ Holds M m6 1 [30] (.always (runsWith .events .kept) (.var 0) (.not isEnd)) := by decide
+-- `eventually` the end: a run round 32 breaks it, unless loops are fair or dropped; with `forced`, a run may wait at 32.
+theorem endKept : ¬ Holds M m6 1 [30] (.eventually (runsWith .events .kept) (.var 0) isEnd) := by decide
+theorem endFair : Holds M m6 1 [30] (.eventually (runsWith .events .fair) (.var 0) isEnd) := by decide
+theorem endDropped : Holds M m6 1 [30] (.eventually (runsWith .events .dropped) (.var 0) isEnd) := by decide
+theorem endForced : ¬ Holds M m6 1 [30] (.eventually (runsWith .forced .fair) (.var 0) isEnd) := by decide
+theorem endInTwo : ¬ Holds M m6 1 [30] (.eventually (runsWith (.steps 2) .kept) (.var 0) isEnd) := by decide
+
 end RulesExamples
 
 #print axioms RulesExamples.everyRefHasTarget
@@ -151,3 +182,12 @@ end RulesExamples
 #print axioms RulesExamples.oneWhere
 #print axioms RulesExamples.tagged
 #print axioms RulesExamples.notAllTagged
+#print axioms RulesExamples.stepsRead
+#print axioms RulesExamples.forcedRead
+#print axioms RulesExamples.alwaysState
+#print axioms RulesExamples.endReached
+#print axioms RulesExamples.endKept
+#print axioms RulesExamples.endFair
+#print axioms RulesExamples.endDropped
+#print axioms RulesExamples.endForced
+#print axioms RulesExamples.endInTwo

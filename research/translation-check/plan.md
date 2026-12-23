@@ -45,9 +45,9 @@ Other pieces the plan builds on:
 - `General.lean`, compiled once per rule set and metamodel and cached; the `R_means` theorems live
   there already, so `X_agrees` fits there.
 - `define` is expanded by the parser before translation, so it needs no coverage of its own.
-- Runs rules are rewritten before translation (`applyRuns`): `always P`/`never P` become a `forall`
-  over the States reached from a start through `reachableStd`, and `eventually P` becomes `supported`
-  with a `where`. They are covered once those forms are.
+- Runs rules are rewritten before translation (`applyRuns`) into their own form (`k: 'runs'`), generated as
+  `Runs.Always`/`Runs.Eventually` (`lean/WebGMELean/Runs.lean`) and covered as `Rule.always`/`Rule.eventually`
+  (2026-12-23; before, they became `reachableStd` and `supported … where`).
 - Rules a language cannot show (no runs declared, no law for `eventually`) become **Not shown**
   before translation. They get no `X_agrees` and keep reporting Not shown.
 
@@ -292,6 +292,27 @@ paper repo runs the second reading on every model and checks whole the models of
 elements that it checks with Constraints only. Cost: export 10 s on BlueROV2, 28 s on the car
 project (all of it is exported, though 218 nodes are compared); the second reading itself is under
 0.2 s.
+
+## Runs (2026-12-23, before Task 5)
+
+Decided with Tamas: `always`/`never`/`eventually` range over the runs a language's theory declares, with two settings
+of which runs count, and both levels of checking for continuous runs.
+
+**Done.** `lean/WebGMELean/Runs.lean` defines a run (states, a start, steps, where it may stop, whether it goes on
+forever) and `Always`/`Eventually` over all runs, with `progress` (`events`, `forced`, `steps N`) and `loops` (`kept`,
+`fair`, `dropped`). For every graph of steps it proves a computable description for each setting; `fair` needed the
+construction of a fair run in any finite graph (a closed walk through a bottom component that takes every step out of
+it). `alwaysB_iff`/`eventuallyB_iff` prove the procedures right, by one fixpoint argument (`Op.fix`). `Rules.lean` has
+`RunsDecl`, `Rule.always`, `Rule.eventually` over the raw model (`runGraph`: steps whose `src` and `dst` lead into the
+checked part; forced by an attribute value). `RulesAgree.lean`: `ag_always`, `ag_eventually`, from congruence of runs
+in the steps, forced steps and starts. The generator writes the rules with `Runs.Always`/`Runs.Eventually` over node keys
+(`_runEdge`), the facts, the named places (`alwaysAt`, `escapesAt`), `R_means` per setting, and for `loops: dropped` a
+condition that some run ends from every start (Not shown otherwise). With the default settings verdicts and named
+places are unchanged (`runs.spec.js`). Continuous runs, second level: `X_reads` facts, proved as `X_reads_raw` in the
+meaning step, pin down what the theory can read (outcome `inputs proved`). `Val.ident` now compares `Float`s, so facts
+about decimal attributes are proved. Tests: `runs.spec.js` (every setting end to end, errors), `agree.spec.js` (every
+setting, translation and meaning, a swapped step and a changed raw step refused), `always.spec.js` (inputs proved, a
+changed raw value refused), worked examples in `RulesExamples.lean`.
 
 ## Task 5. Parse the rule text in Lean (later)
 

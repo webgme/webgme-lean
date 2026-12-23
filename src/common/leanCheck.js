@@ -609,9 +609,7 @@
             evidence: args[2].name,
             reference: reference ? reference.expr.name : null,
             pointer: reference ? reference.name : null,
-            concepts: [args[1].name, args[2].name].concat(reference ? [reference.expr.name] : []),
-            // Only from `eventually` (applyRuns): the evidence is the elements that meet a condition, and nothing leads on from them.
-            where: expr.where || null
+            concepts: [args[1].name, args[2].name].concat(reference ? [reference.expr.name] : [])
         };
     }
 
@@ -641,9 +639,6 @@
     }
 
     function supportName(parts) {
-        if (parts.where) {
-            return leanFix.derivedIdent('_runs', parts.where.rule);
-        }
         return leanFix.derivedIdent('_support', parts.concepts.concat(parts.pointer || []).join('_'));
     }
 
@@ -664,9 +659,6 @@
         var references = parts.reference && all(parts.reference);
         hasPointer(parts.connection, 'src');
         hasPointer(parts.connection, 'dst');
-        if (parts.where) {
-            return runsDef(parts, types, scopeType);
-        }
         if (references) {
             hasPointer(parts.reference, parts.pointer);
         }
@@ -690,35 +682,6 @@
                 leanIdent(scopeType) + ' e._id',
             ''
         ].filter(function (line) { return line !== null; });
-    }
-
-    /**
-     * `eventually P` over discrete runs: the steps as arrows, the states that meet P as evidence, and no arrow out of those. Then
-     * Supported s says that every run from s comes to a state with P: none ends or goes round in a circle before.
-     */
-    function runsDef(parts, types, scopeType) {
-        var scope = leanIdent(scopeType);
-        var variable = leanIdent(parts.where.variable);
-        var env = {model: 'checked', vars: {}};
-        var binders = ['[_Numbered ' + scope + ']'];
-        env.vars[parts.where.variable] = {lean: variable, typeName: parts.evidence};
-        containedInstanceBinders(types, scopeType, [{body: parts.where.body}]).split(/(?=\[)/).concat(
-            [parts.connection, parts.evidence].map(function (name) { return '[_Descendants ' + scope + ' ' + leanIdent(name) + ']'; })
-        ).forEach(function (binder) {
-            binder = binder.trim();
-            if (binder && binders.indexOf(binder) === -1) {
-                binders.push(binder);
-            }
-        });
-        return [
-            '-- The runs: ' + parts.connection + ' steps, stopping at a ' + parts.evidence + ' that meets the condition of ' + parts.where.rule + '.',
-            'def ' + supportName(parts) + ' (checked : ' + scope + ') ' + binders.join(' ') + ' : WebGMELean.Argument :=',
-            '  let reached := (' + descendantsCollection(parts.evidence, 'checked') + '.filter fun ' + variable + ' => ' +
-                translateExpr(parts.where.body, env, types, scopeType) + ').filterMap fun e => _Numbered.number ' + scope + ' e._id',
-            '  ⟨(' + descendantsCollection(parts.connection, 'checked') + '.filterMap fun c =>',
-            '      _arrow ' + scope + ' (c._pointers.lookup "src") (c._pointers.lookup "dst")).filter fun a => !reached.contains a.1, reached⟩',
-            ''
-        ];
     }
 
     function supportedProp(expr, env, types, scopeType) {
@@ -860,6 +823,9 @@
             if (expr.k === 'call' && expr.name === 'pointingTo') {
                 note(pointingArgs(expr).concept);
             }
+            if (expr.k === 'runs') {
+                [expr.runs.step, expr.runs.start, expr.runs.state.of].forEach(note);
+            }
             if (expr.k === 'call' && (expr.name === 'reachableStd' || expr.name === 'reachableBy')) {
                 reachArgs(expr, types || {}).concepts.forEach(note);
             }
@@ -904,9 +870,6 @@
             }
             if (expr.k === 'call' && expr.name === 'supported') {
                 walk(supportArgs(expr).item);
-                if (expr.where) {
-                    walk(expr.where.body);
-                }
                 return;
             }
             if (expr.k === 'name' && types[expr.name]) {
@@ -933,7 +896,7 @@
             return '[_Descendants ' + leanIdent(scopeType) + ' ' + leanIdent(typeName) + ']';
         })).concat(belowTypes(constraints).map(function (typeName) {
             return '[_Below ' + leanIdent(scopeType) + ' ' + leanIdent(typeName) + ']';
-        }), supportCalls(constraints).length || reachCalls(constraints, types).length ?
+        }), supportCalls(constraints).length || reachCalls(constraints, types).length || runsUsed(constraints) ?
             ['[_Numbered ' + leanIdent(scopeType) + ']'] : []).join(' ');
     }
 
@@ -1299,6 +1262,9 @@
         if (expr.k === 'quant') {
             return translateQuantProp(expr, env, types, scopeType);
         }
+        if (expr.k === 'runs') {
+            return runsProp(expr, env, types, scopeType);
+        }
         if (expr.k === 'call' && expr.name === 'unique') {
             return uniqueProp(expr, env, types, scopeType);
         }
@@ -1426,6 +1392,9 @@
             }
             return [list + '.map fun e => e._id.path'];
         }
+        if (expr.k === 'runs') {
+            return [runsOffenders(expr, env, types, scopeType)];
+        }
         if (expr.k === 'call' && expr.name === 'unique') {
             attr = 'e.' + leanIdent(expr.args[1].name || expr.args[1].v);
             list = wrapped(translateExpr(expr.args[0], env, types, scopeType));
@@ -1433,6 +1402,24 @@
                 attr.replace('e.', 'o.') + ' == ' + attr + ').length > 1).map fun e => e._id.path'];
         }
         return [];
+    }
+
+    /*
+     * The ids to name when a rule about runs is broken. `always P` and `never P`: the states that a run reaches and that break it.
+     * `eventually P`: where runs escape it (Runs.escapesAt), a state where a run stops or the states of a circle that avoids P.
+     */
+    function runsOffenders(expr, env, types, scopeType) {
+        var parts = runsParts(expr, env, types, scopeType);
+        var state = '(' + parts.variable + ' : ' + leanIdent(parts.decl.state.of) + ')';
+        if (!parts.eventually) {
+            return '(let _at := ' + RUNS + 'alwaysAt ' + parts.graph + ' ' + parts.starts + ' ' + parts.settings + '; (' + parts.stateL +
+                '.filter fun ' + state + ' => _at.contains ' + parts.variable + '._id.key && !decide ' + wrapped(parts.body) +
+                ').map fun e => e._id.path)';
+        }
+        return '(let _at := ' + RUNS + 'escapesAt ' + parts.graph + ' ' + parts.starts + ' ' + parts.settings + ' (fun _k => decide ' +
+            wrapped(parts.predBody) + '); ((' + parts.stateL + '.filter fun (_e : ' + leanIdent(parts.decl.state.of) +
+            ') => _at.contains _e._id.key).map fun e => e._id.path) ++ ((' + parts.startL + '.filter fun (_e : ' +
+            leanIdent(parts.decl.start) + ') => _at.contains _e._id.key && !(' + parts.stateL + '.any fun _o => _o._id.key == _e._id.key)).map fun e => e._id.path))';
     }
 
     // The term in parentheses, unless one pair already encloses all of it.
@@ -2222,6 +2209,8 @@
                 linked(expr, at);
             } else if (expr.k === 'quant' && expr.q === 'one') {
                 exactlyOne(expr, at);
+            } else if (expr.k === 'runs' && expr.word === 'eventually') {
+                runsMeans(expr, at);
             } else if (expr.k === 'call' && expr.name === 'supported') {
                 supported(expr, at);
             } else if (expr.k === 'call' && expr.name === 'unique') {
@@ -2345,9 +2334,8 @@
                 argument + '.Developed _y) ∧\n      (¬ ' + argument + '.Reaches ' + item + ' ' + item + ' ∧ ∀ _y, ' + argument +
                 '.Reaches ' + item + ' _y → ¬ ' + argument + '.Reaches _y _y))';
             var names = at.binders.map(function (binder) { return binder.slice(1).split(' : ')[0]; }).join(' ');
-            var text = (at.item ? 'for every ' + at.item + ', ' : '') + (parts.where ? 'every run from it reaches a ' + parts.evidence +
-                ' that meets the condition, and none runs in a circle before.' : 'all ' + parts.connection +
-                ' chains from it lead on until they reach ' + parts.evidence + ', and none runs in a circle.');
+            var text = (at.item ? 'for every ' + at.item + ', ' : '') + 'all ' + parts.connection +
+                ' chains from it lead on until they reach ' + parts.evidence + ', and none runs in a circle.';
             if (at.split) {
                 add('means', [
                     params + ' (rule : ' + rule + ' checked)' + spaced(at.binders) + ' :',
@@ -2366,6 +2354,44 @@
                 '    fun _all' + (names ? ' ' + names : '') + ' => WebGMELean.Argument.supported_iff.mpr (_all' +
                     (names ? ' ' + names : '') + ')⟩'
             ], 'This rule holds exactly when, ' + text);
+        }
+
+        // `eventually P`: what Runs.Eventually amounts to with the settings of the runs, for every model.
+        function runsMeans(expr, at) {
+            var parts = runsParts(expr, at.env, types, scopeType);
+            var decl = parts.decl;
+            var G = parts.graph;
+            var P = parts.pred;
+            var progress = progressLean(decl);
+            var described;
+            var lemma;
+            var ending;
+            if (decl.progress === 'steps') {
+                described = RUNS + 'HitsIn ' + G + ' ' + P + ' ' + decl.steps + ' _s';
+                lemma = RUNS + 'eventually_steps_iff ' + G;
+                ending = ' within ' + decl.steps + ' steps, and none stops before.';
+            } else if (decl.loops === 'kept') {
+                described = RUNS + 'Hits ' + G + ' ' + progress + ' ' + P + ' _s';
+                lemma = RUNS + 'eventually_iff ' + G + ' (by exact trivial)';
+                ending = ', and none stops or goes round in a circle before.';
+            } else if (decl.loops === 'dropped') {
+                described = '¬ ' + RUNS + 'Escapes ' + G + ' ' + progress + ' ' + P + ' _s';
+                lemma = RUNS + 'eventually_dropped_iff ' + G + ' (by exact trivial)';
+                ending = ', and none stops before; runs that go on forever do not count.';
+            } else {
+                described = '¬ ' + RUNS + 'Avoids ' + G + ' ' + P + ' (fun _y => ' + RUNS + 'Graph.MayStop ' + G + ' ' + progress +
+                    ' _y ∨ ' + RUNS + 'Closed ' + G + ' ' + P + ' _y) _s';
+                lemma = RUNS + 'eventually_fair_iff ' + G + ' (by exact trivial)';
+                ending = ', and none stops before; a run that passes a state again and again takes each step out of it in time.';
+            }
+            add('means', [
+                params + ' :',
+                '    ' + rule + ' checked ↔ ∀ _s ∈ ' + parts.starts + ', ' + described + ' := by',
+                '  unfold ' + rule,
+                '  exact ' + lemma
+            ], 'This rule holds exactly when, for every ' + decl.start + ', every run from it reaches a ' + decl.state.of +
+                ' that meets the condition' + ending + (decl.progress === 'forced' ? ' A run may stop in a state that no forced ' +
+                'step leaves.' : ''));
         }
 
         function unique(expr, at) {
@@ -2574,7 +2600,8 @@
                 return constraint;
             }
             if (discrete && body.k === 'always') {
-                return Object.assign({}, constraint, {runs: discrete.name, body: discreteRule(constraint.name, body, discrete.runs, types)});
+                return Object.assign({}, constraint, {runs: discrete.name,
+                    body: {k: 'runs', word: body.word, runs: runsDecl(discrete.runs, types), body: body.body}});
             }
             if (discrete && !continuous) {
                 throw new Error('With the runs of ' + discrete.name + ', a rule is always P, never P or eventually P, where P talks about ' +
@@ -2603,26 +2630,151 @@
         return runs.state || {name: 'state', of: runs.stateConcept};
     }
 
-    // The ordinary rule that a discrete `always`, `never` or `eventually` amounts to.
-    function discreteRule(name, temporal, runs, types) {
+    var RUNS = 'WebGMELean.Runs.';
+
+    /**
+     * The runs a theory declares (docs/always.md#runs), read and checked: the start, step and state concepts, the variable that
+     * rules use for the state, and which runs count. `progress`: "events" (the default: a run does not stop where a step leads
+     * out), "forced" (a run may stop anywhere no forced step leads out of) or {"steps": N} (at most N steps). `loops`: "kept" (the
+     * default), "fair" or "dropped". `forced`: {"attribute": a, "is": v}, the steps whose attribute a reads as v.
+     */
+    function runsDecl(runs, types) {
         var state = stateOf(runs);
-        var start = '_start';
+        var progress = runs.progress === undefined ? 'events' : runs.progress;
+        var loops = runs.loops === undefined ? 'kept' : runs.loops;
+        var forced = runs.forced || null;
+        var steps = null;
         [runs.start, runs.step, state.of].forEach(function (concept) {
             if (!types[concept]) {
                 throw new Error('The runs name the concept ' + concept + ', which this language does not have.');
             }
         });
-        if (temporal.word === 'eventually') {
-            return {k: 'quant', q: 'forall', variable: start, domain: runs.start, within: 'descendants', below: null, condition: null,
-                body: {k: 'call', name: 'supported', args: [{k: 'name', name: start}, {k: 'name', name: runs.step}, {k: 'name', name: state.of}],
-                    where: {rule: name, variable: state.name, body: temporal.body}}};
+        if (progress && typeof progress === 'object' && Number.isInteger(progress.steps) && progress.steps >= 0) {
+            steps = progress.steps;
+            progress = 'steps';
+        } else if (progress !== 'events' && progress !== 'forced') {
+            throw new Error('The runs say progress ' + JSON.stringify(progress) + '; progress is "events", "forced" or {"steps": N}.');
         }
-        var reached = {k: 'quant', q: 'exists', variable: start, domain: runs.start, within: 'descendants', below: null, condition: null,
-            body: {k: 'bin', op: 'or', left: {k: 'bin', op: '==', left: {k: 'name', name: start}, right: {k: 'name', name: state.name}},
-                right: {k: 'call', name: 'reachableStd', args: [{k: 'name', name: start}, {k: 'name', name: state.name},
-                    {k: 'name', name: runs.step}, {k: 'name', name: 'directed'}]}}};
-        return {k: 'quant', q: 'forall', variable: state.name, domain: state.of, within: 'descendants', below: null, condition: reached,
-            body: temporal.word === 'never' ? {k: 'not', expr: temporal.body} : temporal.body};
+        if (['kept', 'fair', 'dropped'].indexOf(loops) === -1) {
+            throw new Error('The runs say loops ' + JSON.stringify(loops) + '; loops is "kept", "fair" or "dropped".');
+        }
+        if (progress === 'forced' && !forced) {
+            throw new Error('With progress "forced", the runs say which steps are forced: "forced": {"attribute": ..., "is": ...}.');
+        }
+        if (forced && (typeof forced.attribute !== 'string' || ['string', 'number', 'boolean'].indexOf(typeof forced.is) === -1)) {
+            throw new Error('The runs say "forced": {"attribute": name, "is": a string, number or true/false}.');
+        }
+        if (forced && forced.attribute !== 'name' && !inherited(types, runs.step, 'attributes').some(function (item) {
+            return item.name === forced.attribute;
+        })) {
+            throw new Error('The runs say a step is forced by its attribute ' + forced.attribute + ', which ' + runs.step + ' does not have.');
+        }
+        return {start: runs.start, step: runs.step, state: state, progress: progress, steps: steps, loops: loops, forced: forced};
+    }
+
+    function progressLean(decl) {
+        return decl.progress === 'steps' ? '(.steps ' + decl.steps + ')' : '.' + decl.progress;
+    }
+
+    function literalExpr(value) {
+        return {k: typeof value === 'string' ? 'str' : typeof value === 'number' ? 'num' : 'bool', v: value};
+    }
+
+    function rawLiteral(value) {
+        if (typeof value === 'string') {
+            return '(.str ' + leanString(value) + ')';
+        }
+        if (typeof value === 'number') {
+            return Number.isInteger(value) ? '(.int (' + value + '))' : '(.num (' + String(value) + '))';
+        }
+        return '(.bool ' + (value ? 'true' : 'false') + ')';
+    }
+
+    // The runs as `WebGMELean.Rules.RunsDecl`.
+    function declLean(decl) {
+        return '(⟨' + leanString(decl.start) + ', ' + leanString(decl.step) + ', ' + leanString(decl.state.of) + ', ' +
+            (decl.forced ? '(some (' + leanString(decl.forced.attribute) + ', ' + rawLiteral(decl.forced.is) + '))' : 'none') + ', ' +
+            progressLean(decl) + ', .' + decl.loops + '⟩ : ' + RULES + 'RunsDecl)';
+    }
+
+    /**
+     * The parts of the generated Lean for `always`, `never` or `eventually` over discrete runs: the steps between the keys of
+     * nodes (`_runEdge`: none when an end leads nowhere in the model), the forced steps, the starts, and what is asked of a key:
+     * that every state with it meets the rule (always) or that some does (eventually).
+     */
+    function runsParts(expr, env, types, scopeType) {
+        var decl = expr.runs;
+        var scope = leanIdent(scopeType);
+        var step = leanIdent(decl.step);
+        var stepL = descendantsCollection(decl.step, env.model);
+        var startL = descendantsCollection(decl.start, env.model);
+        var stateL = descendantsCollection(decl.state.of, env.model);
+        var v = leanIdent(decl.state.name);
+        var next = {model: env.model, vars: Object.create(env.vars)};
+        var cenv = {model: env.model, vars: Object.create(env.vars)};
+        var bodyExpr = expr.word === 'never' ? {k: 'not', expr: expr.body} : expr.body;
+        var eventually = expr.word === 'eventually';
+        var body;
+        var forcedTest;
+        var edge = '(fun (_c : ' + step + ') => _runEdge ' + scope + ' (_c._pointers.lookup "src") (_c._pointers.lookup "dst"))';
+        next.vars[decl.state.name] = {lean: v, typeName: decl.state.of};
+        cenv.vars._c = {lean: '_c', typeName: decl.step};
+        body = translateProp(bodyExpr, next, types, scopeType);
+        forcedTest = decl.forced ? '(fun (_c : ' + step + ') => decide ' + wrapped(translateProp({k: 'bin', op: '==',
+            left: {k: 'attr', expr: {k: 'name', name: '_c'}, name: decl.forced.attribute}, right: literalExpr(decl.forced.is)},
+            cenv, types, scopeType)) + ')' : '(fun (_ : ' + step + ') => false)';
+        var parts = {
+            decl: decl, eventually: eventually, bodyExpr: bodyExpr, body: body, variable: v, edge: edge, forcedTest: forcedTest,
+            stepL: stepL, startL: startL, stateL: stateL,
+            graph: '(⟨(' + stepL + '.filterMap ' + edge + '), ((' + stepL + '.filter ' + forcedTest + ').filterMap ' + edge + ')⟩ : ' +
+                RUNS + 'Graph)',
+            starts: '(' + startL + '.map fun _x => _x._id.key)',
+            settings: progressLean(decl) + ' .' + decl.loops,
+            predBody: eventually ? '∃ ' + v + ' ∈ ' + stateL + ', ' + v + '._id.key = _k ∧ ' + body :
+                '∀ ' + v + ' ∈ ' + stateL + ', ' + v + '._id.key = _k → ' + body
+        };
+        parts.pred = '(fun _k => ' + parts.predBody + ')';
+        return parts;
+    }
+
+    function runsProp(expr, env, types, scopeType) {
+        var parts = runsParts(expr, env, types, scopeType);
+        return '(' + RUNS + (parts.eventually ? 'Eventually ' : 'Always ') + parts.graph + ' ' + parts.starts + ' ' + parts.settings + ' ' +
+            parts.pred + ')';
+    }
+
+    // Constraints with always, never or eventually over discrete runs.
+    function runsUsed(constraints) {
+        var found = false;
+        eachExpr(constraints, function (expr) {
+            found = found || expr.k === 'runs';
+        });
+        return found;
+    }
+
+    // Only with discrete runs: a step between the keys of two nodes of the model, or none if an end lies outside it.
+    var RUNS_PRELUDE = [
+        'def _runEdge (scope : Type) [_Numbered scope] (source target : Option _NodeId) : Option (Nat × Nat) :=',
+        '  match source, target with',
+        '  | some s, some t => if (_Numbered.number scope s).isSome && (_Numbered.number scope t).isSome then some (s.key, t.key) else none',
+        '  | _, _ => none',
+        ''
+    ];
+
+    /*
+     * With loops dropped, runs that go on forever do not count. From a start where every run goes on forever no run is left, and
+     * the rule would hold for no reason. It rests on a theorem that some run from every start ends; the rule is not shown without it.
+     */
+    function runsLeftRule(constraint, types, scopeType) {
+        var parts = runsParts(constraint.body, {model: 'checkedModel', vars: {}}, types, scopeType);
+        var need = THEORY + 'runs_' + constraint.name + '_holds';
+        return {
+            record: {constraint: constraint.name, theory: constraint.runs, about: '', needs: [{theorem: need,
+                text: 'With loops dropped, runs that go on forever do not count, and from some ' + parts.decl.start +
+                    ' every run goes on forever: no runs are left there, so the rule says nothing.'}]},
+            theorems: ['theorem ' + leanIdent(need) + ' : ' + RUNS + 'runsLeft ' + parts.graph + ' ' + parts.starts + ' ' +
+                progressLean(parts.decl) + ' = true := by decide +kernel', '']
+        };
     }
 
     // A rule that can only be not shown: one theorem that fails, with the reason, and the rule resting on it.
@@ -2720,6 +2872,12 @@
         var inner;
         var value;
         var parts;
+        if (expr.k === 'runs') {
+            // The state is variable 0 of the body; `never P` is `always (not P)`.
+            inner = ruleData(expr.word === 'never' ? {k: 'not', expr: expr.body} : expr.body, [expr.runs.state.name].concat(vars));
+            return '(.' + (expr.word === 'eventually' ? 'eventually' : 'always') + ' ' + declLean(expr.runs) + ' (.var ' + vars.length +
+                ') ' + inner + ')';
+        }
         if (expr.k === 'bool') {
             return '(.lit ' + (expr.v ? 'true' : 'false') + ')';
         }
@@ -2766,9 +2924,6 @@
         }
         if (expr.k === 'call' && expr.name === 'supported') {
             parts = supportArgs(expr);
-            if (parts.where) {
-                notCovered('`eventually`');
-            }
             return '(.supported ' + ruleTerm(parts.item, vars) + ' (.var ' + vars.length + ') ' + leanString(parts.connection) +
                 ' ' + leanString(parts.evidence) + ' ' + (parts.reference ? '(some (' + leanString(parts.reference) + ', ' +
                 leanString(parts.pointer) + '))' : 'none') + ')';
@@ -3146,9 +3301,6 @@
         var arrows;
         var refs;
         var refArrow;
-        if (parts.where) {
-            notCovered('`eventually`');
-        }
         if (!item) {
             notCovered('supported(...) of something other than a variable');
         }
@@ -3179,6 +3331,47 @@
             agreeFact(ctx, item.over, RULES + 'Numbered ' + num + ' ' + missing + ' _rinv ' + item.lean + '._id.key = true') + ')';
     }
 
+    /*
+     * `always`, `never` or `eventually` over discrete runs, as runsProp writes it. The facts: the step, start and state elements
+     * are the same nodes as the raw model's, and each step leads between the same nodes and is forced or not alike.
+     */
+    function agreeRuns(expr, ctx) {
+        var parts = runsParts(expr, ctx.env, ctx.types, ctx.scopeType);
+        var decl = parts.decl;
+        var scope = leanIdent(ctx.scopeType);
+        var steps = [{lean: '_c', list: parts.stepL, hyp: '_rhc'}];
+        var saved = {env: ctx.env, binders: ctx.binders};
+        var binder;
+        var body;
+        function keyOf(concept) {
+            return '(fun _x : ' + leanIdent(concept) + ' => _x._id.key)';
+        }
+        function same(concept, list) {
+            return '(' + RULES + 'same_descendants rfl ' + agreeFact(ctx, [], sameFact(RULES + 'descendantsOf _rm _rd ' + leanString(concept) +
+                ' checked._id.key', list + '.map ' + keyOf(concept))) + ')';
+        }
+        var edgeFact = agreeFact(ctx, steps, '_runEdge ' + scope + ' (_c._pointers.lookup "src") (_c._pointers.lookup "dst") = ' + RULES +
+            'runArrow _rm _c._id.key');
+        var forcedFact = agreeFact(ctx, steps, parts.forcedTest + ' _c = ' + RULES + 'isForced _rM _rm ' + declLean(decl) + ' _c._id.key');
+        var hs = '(' + RULES + 'filterMap_same ' + keyOf(decl.step) + ' ' + parts.edge + ' (' + RULES + 'runArrow _rm) ' +
+            same(decl.step, parts.stepL) + ' (fun _c _rhc => ' + edgeFact + '))';
+        var hf = '(' + RULES + 'filter_filterMap_same ' + keyOf(decl.step) + ' ' + parts.forcedTest + ' (' + RULES + 'isForced _rM _rm ' +
+            declLean(decl) + ') ' + parts.edge + ' (' + RULES + 'runArrow _rm) ' + same(decl.step, parts.stepL) + ' (fun _c _rhc => ' +
+            forcedFact + ') (fun _c _rhc => ' + edgeFact + '))';
+        binder = {name: decl.state.name, lean: parts.variable, typeName: leanIdent(decl.state.of), list: parts.stateL,
+            hyp: '_rh' + (ctx.hyps++)};
+        binder.over = [binder];
+        ctx.env = {model: ctx.env.model, vars: Object.create(ctx.env.vars)};
+        ctx.env.vars[decl.state.name] = {lean: parts.variable, typeName: decl.state.of};
+        ctx.binders = [binder].concat(ctx.binders);
+        body = agreeProp(parts.bodyExpr, ctx);
+        ctx.env = saved.env;
+        ctx.binders = saved.binders;
+        return '(' + RULES + (parts.eventually ? 'ag_eventually ' : 'ag_always ') + declLean(decl) + ' ' + keyOf(decl.state.of) + ' ' + hs + ' ' + hf + ' ' +
+            same(decl.start, parts.startL) + ' ' + same(decl.state.of, parts.stateL) + ' (fun ' + parts.variable + ' ' + binder.hyp +
+            ' => ' + body + '))';
+    }
+
     // A proof of `P ↔ Holds ...`, where P is what translateProp writes for expr. Follows translateProp case by case.
     function agreeProp(expr, ctx) {
         var left;
@@ -3198,6 +3391,9 @@
         }
         if (expr.k === 'call' && expr.name === 'supported') {
             return agreeSupported(expr, ctx);
+        }
+        if (expr.k === 'runs') {
+            return agreeRuns(expr, ctx);
         }
         if (expr.k === 'call' && (expr.name === 'reachableStd' || expr.name === 'reachableBy' ||
                 (helpers[expr.name] && helpers[expr.name].returns === 'Prop'))) {
@@ -3342,6 +3538,79 @@
                 '  exact ' + proof,
                 ''
             ]).join('\n')
+        };
+    }
+
+    /*
+     * The second level of a rule about continuous runs (docs/always.md): what its theory can read of the generated model is what
+     * WebGME holds. For the scope and each concept the theory reads, the elements are the same nodes, and each has the same
+     * attributes, pointers and parent. Task 3 proves these facts for the model (meaningModule). The theory's equations, and its law,
+     * are the expert's and stay trusted.
+     */
+    function readsAgreement(constraint, record, theories, types, scopeType) {
+        var theory = theories.filter(function (item) { return item.name === record.theory; })[0];
+        var ctx = agreeContext(types, scopeType);
+        var scope = leanIdent(scopeType);
+        var concepts = [scopeType];
+        var name = leanIdent(constraint.name + '_reads');
+        var skipped = [];
+        (theory.reads || []).forEach(function (concept) {
+            if (concepts.indexOf(concept) === -1) {
+                concepts.push(concept);
+            }
+        });
+        concepts.forEach(function (concept) {
+            var list = concept === scopeType ? null : descendantsCollection(concept, 'checked');
+            var x = list ? '_x' : 'checked';
+            var over = list ? [{lean: '_x', list: list, hyp: '_rhx'}] : [];
+            var attributes = ['name'];
+            if (list) {
+                agreeFact(ctx, [], sameFact(RULES + 'descendantsOf _rm _rd ' + leanString(concept) + ' checked._id.key',
+                    list + '.map (fun _x : ' + leanIdent(concept) + ' => _x._id.key)'));
+                agreeFact(ctx, over, '(' + x + '._parent.all fun _q => (_rm (.kids _q.key)).list.contains ' + x + '._id.key) = true');
+            }
+            inherited(types, concept, 'attributes').forEach(function (attribute) {
+                if (attributes.indexOf(attribute.name) === -1 && attribute.name.charAt(0) !== '_') {
+                    attributes.push(attribute.name);
+                }
+            });
+            attributes.forEach(function (attribute) {
+                agreeFact(ctx, over, valueFact(RULES + 'attrOf _rM _rm ' + x + '._id.key ' + leanString(attribute),
+                    encoding(attributeKind(concept, attribute, types)).enc + ' ' + x + '.' + leanIdent(attribute)));
+            });
+            inherited(types, concept, 'pointers').forEach(function (pointer) {
+                var kind;
+                if (pointer.name === 'base') {
+                    return;
+                }
+                try {
+                    kind = pointerKind(concept, pointer.name, types);
+                } catch (err) {
+                    if (!err.notCovered) {
+                        throw err;
+                    }
+                    skipped.push(concept + '->' + pointer.name);
+                    return;
+                }
+                agreeFact(ctx, over, valueFact(RULES + 'target _rM _rm ' + x + '._id.key ' + leanString(pointer.name), RULES + 'Val.opt (' +
+                    x + '.' + leanIdent(pointer.name) + '.map fun _y => .node ' + (kind === 'ids' ? '_y.key' : '_y._id.key') + ')'));
+            });
+        });
+        return {
+            name: constraint.name,
+            covered: false,
+            reason: '`always` over continuous runs: the theory ' + theory.name + ' is trusted; what it reads is checked (' + name + ')' +
+                (skipped.length ? ', except ' + skipped.join(', ') : ''),
+            reads: {
+                theorem: constraint.name + '_reads_raw',
+                checks: ctx.checks,
+                source: ['/-- What the theory ' + theory.name + ' reads of the model for ' + leanIdent(constraint.name) +
+                    ': the same elements, values, links and parents as WebGME holds. -/',
+                    'structure ' + name + ' (_rM : ' + RULES + 'Meta) (_rm : ' + RULES + 'Model) (_rd : Nat) (checked : ' + scope + ') ' +
+                    concepts.filter(function (concept) { return concept !== scopeType; }).map(function (concept) {
+                        return '[_Descendants ' + scope + ' ' + leanIdent(concept) + ']';
+                    }).join(' ') + ' : Prop where'].concat(ctx.facts.length ? ctx.facts : ['  _none : True'], ['']).join('\n')
+            }
         };
     }
 
@@ -3503,9 +3772,10 @@
         var items = (program.meaning && program.meaning.rules || []).filter(function (item) {
             return verdicts[item.name] === 'holds' || verdicts[item.name] === 'broken';
         });
+        var reads = program.meaning && program.meaning.reads || [];
         var lines;
         var facts = [];
-        if (!items.length) {
+        if (!items.length && !reads.length) {
             return null;
         }
         lines = ['import WebGMELean.RulesFacts', 'import ' + importName, '', 'namespace ' + program.namespace, '',
@@ -3513,7 +3783,23 @@
         items.forEach(function (item) {
             lines = lines.concat(item.source.split('\n'));
         });
+        reads.forEach(function (item) {
+            lines = lines.concat(item.source.split('\n'));
+        });
         lines = lines.concat(program.meaning.raw.split('\n'));
+        reads.forEach(function (item) {
+            lines.push('theorem ' + leanIdent(item.theorem) + ' : ' + leanIdent(item.name + '_reads') + ' _rawMeta _raw ' +
+                program.meaning.depth + ' checkedModel := ⟨');
+            if (!item.checks.length) {
+                lines.push('  trivial');
+            }
+            item.checks.forEach(function (check, i) {
+                facts.push({constraint: item.name, fact: '_f' + i, line: lines.length + 1});
+                lines.push('  ' + factProof(check, program.meaning.depth, '(fun _i => (_fco _i)._id.key)') +
+                    (i + 1 < item.checks.length ? ',' : ''));
+            });
+            lines.push('⟩', '#print axioms ' + leanIdent(item.theorem), '');
+        });
         items.forEach(function (item) {
             var depth = program.meaning.depth;
             var inverse = '(fun _i => (_fco _i)._id.key)';
@@ -3565,6 +3851,22 @@
             var theorem;
             var said;
             var failed;
+            if (item.reads) {
+                // A rule about continuous runs: its theory is trusted, and what the theory reads is checked.
+                if (!module) {
+                    return {constraint: item.name, status: 'not checked', reason: 'what the theory reads was not checked'};
+                }
+                said = axiomsOf(log, item.reads.theorem);
+                if (said && !said.length) {
+                    return {constraint: item.name, status: 'inputs proved', theorem: item.reads.theorem, reason: item.reason};
+                }
+                failed = module.facts.filter(function (fact) {
+                    return fact.constraint === item.name && failedLines[fact.line];
+                }).map(function (fact) { return fact.fact; });
+                return {constraint: item.name, status: 'inputs failed', theorem: item.reads.theorem, reason: failed.length ?
+                    'Lean did not accept ' + failed.join(', ') + ' of ' + item.name + '_reads about the raw model.' :
+                    'Lean did not accept ' + item.reads.theorem + '.'};
+            }
             if (!item.covered) {
                 return {constraint: item.name, status: 'not covered', reason: item.reason};
             }
@@ -3621,6 +3923,7 @@
         var prelude = [];
         var supports = [];
         var reaches = [];
+        var runs = false;
         var below = [];
         var library;
         var libraryImport;
@@ -3700,13 +4003,17 @@
             }
             supports = supportCalls(parsed.constraints);
             reaches = reachCalls(parsed.constraints, types);
-            if (supports.length || below.length || reaches.length) {
+            runs = runsUsed(parsed.constraints);
+            if (supports.length || below.length || reaches.length || runs) {
                 prelude = prelude.concat(SUPPORT_PRELUDE);
                 modelBody.push(emitNumbering(scopeType, ordered, rootId));
                 modelBody.push(emitBelow(scopeType, below));
                 supports.forEach(function (parts) {
                     constraintDefs = constraintDefs.concat(supportDef(parts, types, scopeType));
                 });
+            }
+            if (runs) {
+                prelude = prelude.concat(RUNS_PRELUDE);
             }
             if (reaches.length) {
                 prelude = prelude.concat(REACH_PRELUDE);
@@ -3728,11 +4035,17 @@
                     return;
                 }
                 if (isAlways(constraint)) {
-                    always.push(alwaysRule(constraint, theories, types, scopeType));
+                    var record = alwaysRule(constraint, theories, types, scopeType);
+                    always.push(record);
                     constraintDefs = constraintDefs.concat(constraint.definition);
                     theorems = theorems.concat(constraint.theorems, '#print axioms ' + leanIdent(constraint.name + '_holds'), '');
-                    agreements.push({name: constraint.name, covered: false, reason: '`always`, `never` or `eventually`'});
+                    agreements.push(readsAgreement(constraint, record, theories, types, scopeType));
                     return;
+                }
+                if (constraint.body.k === 'runs' && constraint.body.runs.loops === 'dropped') {
+                    var left = runsLeftRule(constraint, types, scopeType);
+                    always.push(left.record);
+                    theorems = theorems.concat(left.theorems);
                 }
                 var expr = translateProp(constraint.body, env, types, scopeType);
                 var binders = containedInstanceBinders(types, scopeType, [constraint]);
@@ -3771,7 +4084,7 @@
         monolithic = prelude.concat(modelBody, constraintDefs, theorems);
         library = (theories.some(function (theory) { return theory.quantities; }) ? ['Always', 'Network'] : [])
             .concat(supports.length ? ['Argument'] : []).concat(usesOne(parsed.constraints) ? ['Coverage'] : [])
-            .concat(reaches.length ? ['Reach'] : []);
+            .concat(reaches.length ? ['Reach'] : []).concat(runs ? ['Runs'] : []);
         theories.forEach(function (theory) {
             (theory.library || []).forEach(function (name) {
                 if (library.indexOf(name) === -1) {
@@ -3807,7 +4120,7 @@
             offending: offending,
             // What the constraints amount to for every model. Names no model: changes with the constraint text.
             general: general,
-            generalModule: general.length ? 'import WebGMELean.Coverage\nimport WebGMELean.Argument\nimport WebGMELean.Reach\nimport ' +
+            generalModule: general.length ? 'import WebGMELean.Coverage\nimport WebGMELean.Argument\nimport WebGMELean.Reach\nimport WebGMELean.Runs\nimport ' +
                 constraintsImport + '\n\nnamespace ' + namespace + '\n\n' +
                 general.map(function (item) { return item.source; }).join('\n\n') + '\n\n' +
                 general.map(function (item) { return '#print axioms ' + item.name; }).join('\n') +
@@ -3815,14 +4128,18 @@
             // The translation check (Task 2): per rule, whether its generated Lean is proved to say what the rule means
             // (`covered`, with the theorem's name), or why that is not checked.
             agreements: agreements.map(function (item) {
-                return {name: item.name, covered: item.covered, theorem: item.theorem || null, reason: item.reason || null};
+                return {name: item.name, covered: item.covered, theorem: item.theorem || null, reason: item.reason || null,
+                    reads: item.reads ? {theorem: item.reads.theorem} : null};
             }),
             // Task 3: the raw model, and per covered rule what meaningModule needs.
-            meaning: agreements.some(function (item) { return item.covered; }) ? {
+            meaning: agreements.some(function (item) { return item.covered || item.reads; }) ? {
                 raw: emitRaw(nodes, types),
                 depth: descendantsUsed && descendantsUsed.length ? '_depth' : '0',
                 rules: agreements.filter(function (item) { return item.covered; }).map(function (item) {
                     return {name: item.name, source: item.source, checks: item.checks, inv: item.inv};
+                }),
+                reads: agreements.filter(function (item) { return item.reads; }).map(function (item) {
+                    return {name: item.name, theorem: item.reads.theorem, source: item.reads.source, checks: item.reads.checks};
                 })
             } : null,
             agreeModule: agreements.some(function (item) { return item.covered; }) ? 'import WebGMELean.RulesAgree\nimport ' +

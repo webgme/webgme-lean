@@ -1,11 +1,13 @@
 {
-  "about": "Runs of a statechart: a run starts in an InitState and moves along transitions. Guards and events are not read, so every transition may fire.",
+  "about": "Runs of a statechart: a run starts in an InitState and moves along transitions. Guards are not read, so every transition may fire. A run does not stop in a state with a transition out of it (progress events), and a run that goes round in a circle counts (loops kept). A transition without an event is forced: it fires without input.",
   "scope": "StateChart",
   "runs": {
     "time": "steps",
     "start": "InitState",
     "step": "Transition",
     "state": {"name": "active", "of": "State"},
-    "progress": "a state with a transition out of it does not stay forever"
+    "progress": "events",
+    "loops": "kept",
+    "forced": {"attribute": "event", "is": ""}
   }
 }

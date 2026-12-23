@@ -196,6 +196,7 @@ def Val.ident : Val → Val → Bool
   | .unset, .unset | .null, .null => true
   | .bool a, .bool b => decide (a = b)
   | .int a, .int b => decide (a = b)
+  | .num a, .num b => decide (a = b)
   | .str a, .str b => decide (a = b)
   | .node a, .node b => decide (a = b)
   | .nodes a, .nodes b => decide (a = b)

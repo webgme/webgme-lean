@@ -529,4 +529,79 @@ theorem evidence_same {α : Type} (key : α → Nat) {T : List α} (g : α → O
     obtain ⟨c, hc, rfl⟩ := List.mem_map.mp ((SameNodes.mem s).mp hb)
     exact ⟨c, hc, by rw [e c hc, hf]⟩
 
+/-! ## Runs
+
+The generated Lean states `always` and `eventually` with `Runs.Always` and `Runs.Eventually` over the nodes' keys.
+The steps, forced steps, starts and states must be the same as the raw model's; only which there are matters. -/
+
+theorem filterMap_same {α β : Type} (key : α → Nat) {L : List α} {R : List Nat} (f : α → Option β) (g : Nat → Option β)
+    (hc : SameNodes R (L.map key) = true) (h : ∀ x ∈ L, f x = g (key x)) :
+    ∀ e, e ∈ L.filterMap f ↔ e ∈ R.filterMap g := by
+  intro e
+  simp only [List.mem_filterMap]
+  constructor
+  · intro ⟨x, hx, fx⟩
+    exact ⟨key x, (SameNodes.mem hc).mpr (List.mem_map_of_mem hx), (h x hx) ▸ fx⟩
+  · intro ⟨n, hn, gn⟩
+    obtain ⟨x, hx, rfl⟩ := List.mem_map.mp ((SameNodes.mem hc).mp hn)
+    exact ⟨x, hx, (h x hx).trans gn⟩
+
+theorem filter_filterMap_same {α β : Type} (key : α → Nat) {L : List α} {R : List Nat} (pf : α → Bool) (pr : Nat → Bool)
+    (f : α → Option β) (g : Nat → Option β) (hc : SameNodes R (L.map key) = true) (hp : ∀ x ∈ L, pf x = pr (key x))
+    (h : ∀ x ∈ L, f x = g (key x)) :
+    ∀ e, e ∈ (L.filter pf).filterMap f ↔ e ∈ (R.filter pr).filterMap g := by
+  intro e
+  simp only [List.mem_filterMap, List.mem_filter]
+  constructor
+  · intro ⟨x, ⟨hx, px⟩, fx⟩
+    exact ⟨key x, ⟨(SameNodes.mem hc).mpr (List.mem_map_of_mem hx), (hp x hx) ▸ px⟩, (h x hx) ▸ fx⟩
+  · intro ⟨n, ⟨hn, pn⟩, gn⟩
+    obtain ⟨x, hx, rfl⟩ := List.mem_map.mp ((SameNodes.mem hc).mp hn)
+    exact ⟨x, ⟨hx, (hp x hx).trans pn⟩, (h x hx).trans gn⟩
+
+theorem states_all {α : Type} (key : α → Nat) {L : List α} {R : List Nat} (hc : SameNodes R (L.map key) = true)
+    {Q : α → Prop} {H : Nat → Prop} (hb : ∀ x ∈ L, Q x ↔ H (key x)) (k : Nat) :
+    (∀ x ∈ L, key x = k → Q x) ↔ (k ∈ R → H k) := by
+  constructor
+  · intro h hk
+    obtain ⟨x, hx, rfl⟩ := List.mem_map.mp ((SameNodes.mem hc).mp hk)
+    exact (hb x hx).mp (h x hx rfl)
+  · intro h x hx e
+    subst e
+    exact (hb x hx).mpr (h ((SameNodes.mem hc).mpr (List.mem_map_of_mem hx)))
+
+theorem states_any {α : Type} (key : α → Nat) {L : List α} {R : List Nat} (hc : SameNodes R (L.map key) = true)
+    {Q : α → Prop} {H : Nat → Prop} (hb : ∀ x ∈ L, Q x ↔ H (key x)) (k : Nat) :
+    (∃ x ∈ L, key x = k ∧ Q x) ↔ (k ∈ R ∧ H k) := by
+  constructor
+  · intro ⟨x, hx, e, q⟩
+    subst e
+    exact ⟨(SameNodes.mem hc).mpr (List.mem_map_of_mem hx), (hb x hx).mp q⟩
+  · intro ⟨hk, h⟩
+    obtain ⟨x, hx, rfl⟩ := List.mem_map.mp ((SameNodes.mem hc).mp hk)
+    exact ⟨x, hx, rfl, (hb x hx).mpr h⟩
+
+theorem ag_always (dcl : RunsDecl) {α : Type} (key : α → Nat) {L : List α} {G : Runs.Graph} {S : List Nat} {env : List Nat}
+    {s : Term} {b : Rule} {Q : α → Prop}
+    (hs : ∀ e, e ∈ G.steps ↔ e ∈ (runGraph M m d env dcl s).steps)
+    (hf : ∀ e, e ∈ G.forced ↔ e ∈ (runGraph M m d env dcl s).forced)
+    (hS : SameNodes (runStarts M m d env dcl s) S = true)
+    (hc : SameNodes (runStates M m d env dcl s) (L.map key) = true)
+    (hb : ∀ x ∈ L, Q x ↔ Holds M m d (key x :: env) b) :
+    Runs.Always G S dcl.progress dcl.loops (fun k => ∀ x ∈ L, key x = k → Q x) ↔ Holds M m d env (.always dcl s b) := by
+  simp only [Holds]
+  exact Runs.always_congr hs hf (fun x => (SameNodes.mem hS).symm) (states_all key hc hb)
+
+theorem ag_eventually (dcl : RunsDecl) {α : Type} (key : α → Nat) {L : List α} {G : Runs.Graph} {S : List Nat} {env : List Nat}
+    {s : Term} {b : Rule} {Q : α → Prop}
+    (hs : ∀ e, e ∈ G.steps ↔ e ∈ (runGraph M m d env dcl s).steps)
+    (hf : ∀ e, e ∈ G.forced ↔ e ∈ (runGraph M m d env dcl s).forced)
+    (hS : SameNodes (runStarts M m d env dcl s) S = true)
+    (hc : SameNodes (runStates M m d env dcl s) (L.map key) = true)
+    (hb : ∀ x ∈ L, Q x ↔ Holds M m d (key x :: env) b) :
+    Runs.Eventually G S dcl.progress dcl.loops (fun k => ∃ x ∈ L, key x = k ∧ Q x) ↔
+      Holds M m d env (.eventually dcl s b) := by
+  simp only [Holds]
+  exact Runs.eventually_congr hs hf (fun x => (SameNodes.mem hS).symm) (states_any key hc hb)
+
 end WebGMELean.Rules
