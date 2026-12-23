@@ -10,7 +10,7 @@ proposition must agree with `Holds` for its `Rule` (Task 2), and the generated m
 (Task 3).
 
 First wave of forms: `forall`, `exists`, `where`, `and`, `or`, `not`, `implies`, `==`, `!=`, attributes,
-pointers, `null`, `isSet`, `T`, `descendants(T)` and `supported`.
+pointers, `null`, `isSet`, `T`, `descendants(T)`, `unique` and `supported`.
 
 How values are read, as docs/lean-encoding.md documents them:
 
@@ -25,10 +25,11 @@ How values are read, as docs/lean-encoding.md documents them:
   a value is false and `!=` is true.
 * Numbers are compared as WebGME's floating-point numbers are: an integer attribute as an integer, a
   float attribute as a `Float`, and an integer with a float by the integer's `Float` value.
-* `supported(x, C, T)`: the links are the `C` elements below the scope whose `src` and `dst` both lead to
-  elements of the checked part, the evidence is the `T` elements below the scope, and `x` is supported in
-  the sense of `Argument.Supported`. With `R->p`, each `R` element below the scope also leads to the
-  target of its pointer `p`, when that target is in the checked part.
+* `supported(x, C, T)`: the links are the `C` elements below the scope whose `src` leads to an element of
+  the checked part; a link whose `dst` is null, unset or outside leads nowhere, and what it starts from is
+  not supported. The evidence is the `T` elements below the scope. With `R->p`, each `R` element below
+  the scope also leads to the target of its pointer `p`, or nowhere. See `Links.Supported`.
+* `unique(c, a)`: no two distinct elements of `c` have the same value of `a`.
 
 Only Lean's core library is used.
 -/
@@ -102,6 +103,142 @@ def same : Val → Val → Bool
 
 end Val
 
+/-! ## Support between nodes
+
+`supported` reads the model as links "x is supported by y". A link's end may lead nowhere: its pointer
+is null or unset, or its target lies outside the checked part. Such a link supports nothing, so what it
+starts from is not supported (docs/lean-encoding.md, "Support"). `Argument` from the library numbers
+its items instead; `supported_renumber` says that numbering the nodes one to one, with a number no node
+has for "nowhere", keeps what is supported. -/
+
+/-- Links between nodes; `none` is an end that leads nowhere. -/
+structure Links where
+  arrows : List (Nat × Option Nat)
+  evidence : List Nat
+
+namespace Links
+
+variable (a : Links)
+
+/-- x is evidence, or something is given in its support. -/
+def Developed (x : Nat) : Prop := x ∈ a.evidence ∨ ∃ y, (x, y) ∈ a.arrows
+
+/-- x is developed, no link from it leads nowhere, and everything given in its support is supported. -/
+inductive Supported : Nat → Prop where
+  | intro {x : Nat} : a.Developed x → (x, none) ∉ a.arrows → (∀ z, (x, some z) ∈ a.arrows → Supported z) →
+      Supported x
+
+/-- Every node the links mention. -/
+def nodes : List Nat := a.evidence ++ a.arrows.flatMap fun e => e.1 :: e.2.toList
+
+/-- A link between numbers: `f` of its ends, `k` for an end that leads nowhere. -/
+def step (f : Nat → Nat) (k : Nat) (e : Nat × Option Nat) : Nat × Nat := (f e.1, (e.2.map f).getD k)
+
+/-- The same links between the numbers `f x`, with `k` for an end that leads nowhere. -/
+def renumber (f : Nat → Nat) (k : Nat) : Argument where
+  arrows := a.arrows.map (step f k)
+  evidence := a.evidence.map f
+
+theorem source_mem {x : Nat} {y : Option Nat} (h : (x, y) ∈ a.arrows) : x ∈ a.nodes := by
+  simp only [nodes, List.mem_append, List.mem_flatMap]
+  exact Or.inr ⟨(x, y), h, List.mem_cons_self⟩
+
+theorem end_mem {x z : Nat} (h : (x, some z) ∈ a.arrows) : z ∈ a.nodes := by
+  simp only [nodes, List.mem_append, List.mem_flatMap]
+  exact Or.inr ⟨(x, some z), h, by simp⟩
+
+theorem evidence_mem {x : Nat} (h : x ∈ a.evidence) : x ∈ a.nodes := by
+  simp only [nodes, List.mem_append]
+  exact Or.inl h
+
+/-- **Renumbering keeps support**, when the numbers of the nodes that matter (`ok`) are distinct and none
+is `k`. -/
+theorem supported_renumber (f : Nat → Nat) (k : Nat) (ok : Nat → Prop)
+    (sub : ∀ n ∈ a.nodes, ok n) (inj : ∀ x y, ok x → ok y → f x = f y → x = y)
+    (fresh : ∀ x, ok x → f x ≠ k) {x : Nat} (hx : ok x) :
+    a.Supported x ↔ (a.renumber f k).Supported (f x) := by
+  have nowhere : ¬ (a.renumber f k).Supported k := by
+    intro h
+    cases h with
+    | intro dev _ =>
+      rcases dev with e | ⟨w, e⟩
+      · simp only [renumber, step, List.mem_map] at e
+        obtain ⟨n, hn, fn⟩ := e
+        exact fresh n (sub n (a.evidence_mem hn)) fn
+      · simp only [renumber, step, List.mem_map] at e
+        obtain ⟨⟨s, t⟩, hs, fs⟩ := e
+        simp only [Prod.mk.injEq] at fs
+        exact fresh s (sub s (a.source_mem hs)) fs.1
+  constructor
+  · intro h
+    induction h with
+    | @intro x dev none_not _ ih =>
+      refine Argument.Supported.intro ?_ ?_
+      · rcases dev with e | ⟨y, e⟩
+        · exact Or.inl (List.mem_map_of_mem e)
+        · exact Or.inr ⟨(y.map f).getD k, List.mem_map_of_mem (f := step f k) e⟩
+      · intro w hw
+        simp only [renumber, step, List.mem_map] at hw
+        obtain ⟨⟨s, t⟩, hs, fs⟩ := hw
+        simp only [Prod.mk.injEq] at fs
+        have okx : ok x := by
+          rcases dev with e | ⟨y, e⟩
+          · exact sub x (a.evidence_mem e)
+          · exact sub x (a.source_mem e)
+        have sx : s = x := inj s x (sub s (a.source_mem hs)) okx fs.1
+        subst sx
+        cases t with
+        | none => exact absurd hs none_not
+        | some z =>
+          simp only [Option.map_some, Option.getD_some] at fs
+          rw [← fs.2]
+          exact ih z hs (sub z (a.end_mem hs))
+  · intro h
+    suffices key : ∀ u, (a.renumber f k).Supported u → ∀ x, ok x → f x = u → a.Supported x from
+      key _ h x hx rfl
+    intro u hu
+    induction hu with
+    | @intro u dev below ih =>
+      intro x okx fx
+      subst fx
+      refine Supported.intro ?_ ?_ ?_
+      · rcases dev with e | ⟨w, e⟩
+        · simp only [renumber, step, List.mem_map] at e
+          obtain ⟨n, hn, fn⟩ := e
+          rw [inj n x (sub n (a.evidence_mem hn)) okx fn] at hn
+          exact Or.inl hn
+        · simp only [renumber, step, List.mem_map] at e
+          obtain ⟨⟨s, t⟩, hs, fs⟩ := e
+          simp only [Prod.mk.injEq] at fs
+          rw [inj s x (sub s (a.source_mem hs)) okx fs.1] at hs
+          exact Or.inr ⟨t, hs⟩
+      · intro hn
+        have := below k (List.mem_map_of_mem (f := step f k) hn)
+        exact nowhere this
+      · intro z hz
+        exact ih (f z) (List.mem_map_of_mem (f := step f k) hz) z
+          (sub z (a.end_mem hz)) rfl
+
+/-- A bound on a list of numbers. -/
+def bound : List Nat → Nat
+  | [] => 0
+  | n :: rest => max n (bound rest)
+
+theorem le_bound {n : Nat} : ∀ {l : List Nat}, n ∈ l → n ≤ bound l
+  | _ :: _, .head _ => Nat.le_max_left _ _
+  | _ :: _, .tail _ h => Nat.le_trans (le_bound h) (Nat.le_max_right _ _)
+
+/-- Support between nodes can be computed: number every node by itself, and "nowhere" by a number above
+them all. -/
+instance (x : Nat) : Decidable (a.Supported x) :=
+  let top := bound (x :: a.nodes)
+  decidable_of_iff ((a.renumber id (top + 1)).Supported x)
+    (a.supported_renumber id (top + 1) (fun n => n ≤ top)
+      (fun _ h => le_bound (List.mem_cons_of_mem _ h)) (fun _ _ _ _ e => e)
+      (fun _ h e => by simp only [id] at e; omega) (le_bound List.mem_cons_self)).symm
+
+end Links
+
 variable (M : Meta) (m : Model)
 
 /-- The node's concept, then its bases. -/
@@ -172,6 +309,8 @@ inductive Rule
   /-- `supported(t, link, leaf)` over the elements below `scope`; with `some (R, p)`,
   `supported(t, link, leaf, R->p)`, where an `R` element stands for the target of its pointer `p`. -/
   | supported (t scope : Term) (link leaf : String) (ref : Option (String × String))
+  /-- `unique(c, a)`: no two distinct elements of `c` have the same value of attribute `a`. -/
+  | unique (c : Coll) (a : String)
 
 def evalT (env : List Nat) : Term → Val
   | .var i => match env[i]? with
@@ -193,48 +332,64 @@ def evalC (depth : Nat) (env : List Nat) : Coll → List Nat
     | .node n => (below m depth n).filter (instOf m c)
     | _ => []
 
+/-- The pointer of node `n` has a target, in the checked part or not. -/
+def hasTarget (n : Nat) (p : String) : Bool :=
+  match m (.ptr n p) with
+  | .node _ => true
+  | _ => false
+
+/-- The pointer of node `n` is set: to a target or to null. -/
+def setPtr (n : Nat) (p : String) : Bool :=
+  match m (.ptr n p) with
+  | .node _ | .null => true
+  | _ => false
+
 /-- The pointer is null or unset. -/
 def noTarget (env : List Nat) (t : Term) (p : String) : Bool :=
   match evalT M m env t with
-  | .node n => match m (.ptr n p) with
-    | .node _ => false
-    | _ => true
+  | .node n => !hasTarget m n p
   | _ => true
 
 /-- The pointer is set: to a target or to null. -/
 def isSet (env : List Nat) (t : Term) (p : String) : Bool :=
   match evalT M m env t with
-  | .node n => match m (.ptr n p) with
-    | .node _ | .null => true
-    | _ => false
+  | .node n => setPtr m n p
   | _ => false
 
-/-- An arrow from `s` to `t`, when both are nodes of the checked part. -/
-def edge : Val → Val → Option (Nat × Nat)
-  | .node s, .node t => if inModel m s && inModel m t then some (s, t) else none
-  | _, _ => none
+/-- Where a pointer leads, as the end of a link: a node of the checked part, or nowhere. -/
+def endOf : Val → Option Nat
+  | .node t => if inModel m t then some t else none
+  | _ => none
 
-/-- One arrow per link, from its `src` to its `dst`. -/
-def arrow (l : Nat) : Option (Nat × Nat) := edge m (m (.ptr l "src")) (m (.ptr l "dst"))
+/-- A link from its `src` to its `dst`; none when it starts nowhere in the checked part. -/
+def linkArrow (l : Nat) : Option (Nat × Option Nat) :=
+  (endOf m (m (.ptr l "src"))).map fun s => (s, endOf m (m (.ptr l "dst")))
 
-/-- The argument that `supported` reads: links of `link` and evidence of `leaf`, below `scope`, and
-with a reference concept `R` and pointer `p`, an arrow from each `R` element to its target. -/
+/-- The links that `supported` reads: one per `link` element below `scope`, evidence the `leaf` elements
+below it, and with a reference concept `R` and pointer `p`, one from each `R` element to its target. -/
 def argument (depth : Nat) (env : List Nat) (scope : Term) (link leaf : String)
-    (ref : Option (String × String)) : Argument where
-  arrows := (evalC M m depth env (.descendants link scope)).filterMap (arrow m) ++
+    (ref : Option (String × String)) : Links where
+  arrows := (evalC M m depth env (.descendants link scope)).filterMap (linkArrow m) ++
     match ref with
-    | some (r, p) => (evalC M m depth env (.descendants r scope)).filterMap fun n => edge m (.node n) (m (.ptr n p))
+    | some (r, p) => (evalC M m depth env (.descendants r scope)).map fun n => (n, endOf m (m (.ptr n p)))
     | none => []
   evidence := evalC M m depth env (.descendants leaf scope)
 
 /-- `x` is supported in `a`, when `x` is an element. -/
-def SupportedAt (a : Argument) : Val → Prop
+def SupportedAt (a : Links) : Val → Prop
   | .node x => a.Supported x
   | _ => False
 
-instance (a : Argument) : (v : Val) → Decidable (SupportedAt a v)
+instance (a : Links) : (v : Val) → Decidable (SupportedAt a v)
   | .node x => inferInstanceAs (Decidable (a.Supported x))
   | .unset | .null | .bool _ | .int _ | .num _ | .str _ | .nodes _ | .strs _ => isFalse id
+
+/-- No two distinct elements of a list have the same value. -/
+def Distinct (l : List Nat) (value : Nat → Val) : Prop :=
+  ∀ x ∈ l, ∀ y ∈ l, x ≠ y → (value x).same (value y) = false
+
+instance (l : List Nat) (value : Nat → Val) : Decidable (Distinct l value) :=
+  inferInstanceAs (Decidable (∀ x ∈ l, ∀ y ∈ l, x ≠ y → (value x).same (value y) = false))
 
 /-- **What a rule means.** `depth` is how many levels `descendants` goes down; the environment holds the
 values of the variables, innermost first, with the scope last. -/
@@ -250,6 +405,7 @@ def Holds (depth : Nat) : List Nat → Rule → Prop
   | env, .all c w b => ∀ n ∈ evalC M m depth env c, Holds depth (n :: env) w → Holds depth (n :: env) b
   | env, .any c w b => ∃ n ∈ evalC M m depth env c, Holds depth (n :: env) w ∧ Holds depth (n :: env) b
   | env, .supported t s l e r => SupportedAt (argument M m depth env s l e r) (evalT M m env t)
+  | env, .unique c a => Distinct (evalC M m depth env c) (fun n => attrOf M m n a)
 
 /-- Whether a rule holds can be computed, so `decide` settles it for a given model. -/
 def decHolds (depth : Nat) : (env : List Nat) → (r : Rule) → Decidable (Holds M m depth env r)
@@ -284,6 +440,7 @@ def decHolds (depth : Nat) : (env : List Nat) → (r : Rule) → Decidable (Hold
       Holds M m depth (n :: env) w ∧ Holds M m depth (n :: env) b))
   | env, .supported t s l e r =>
     inferInstanceAs (Decidable (SupportedAt (argument M m depth env s l e r) (evalT M m env t)))
+  | env, .unique c a => inferInstanceAs (Decidable (Distinct (evalC M m depth env c) (fun n => attrOf M m n a)))
 
 instance (depth : Nat) (env : List Nat) (r : Rule) : Decidable (Holds M m depth env r) :=
   decHolds M m depth env r

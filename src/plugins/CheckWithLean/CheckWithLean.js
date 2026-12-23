@@ -257,6 +257,43 @@ define([
     }
 
     /**
+     * The translation check: each rule's generated Lean says what the rule means (leanCheck.agreeResults). Like the
+     * general theorems it names no model, so Lean runs again only when the constraints or the library changed.
+     */
+    function runAgree(program, leanDir) {
+        var generatedDir = path.join(leanDir, 'Generated');
+        var storedPath = path.join(generatedDir, 'agree.json');
+        var agreePath = path.join(generatedDir, 'Agree.lean');
+        var key;
+        var stored = null;
+        if (!program.agreeModule) {
+            return Promise.resolve(leanCheck.agreeResults(program, ''));
+        }
+        key = sha256([program.domainModule, program.constraintsModule, program.agreeModule].concat(
+            ['lean-toolchain', 'WebGMELean/Argument.lean', 'WebGMELean/Rules.lean', 'WebGMELean/RulesAgree.lean'].map(function (file) {
+                return fs.readFileSync(path.join(leanDir, file), 'utf8');
+            })).join('\n'));
+        try {
+            stored = JSON.parse(fs.readFileSync(storedPath, 'utf8'));
+        } catch (err) {
+            stored = null;
+        }
+        if (stored && stored.key === key) {
+            return Promise.resolve(stored.results);
+        }
+        writeIfChanged(agreePath, program.agreeModule);
+        return runCommand(['lake', 'build', 'WebGMELean.RulesAgree'], leanDir).then(function () {
+            return runCommand(['lake', 'env', 'lean', agreePath], leanDir);
+        }).then(function (lean) {
+            var results = leanCheck.agreeResults(program, lean.stdout);
+            if (lean.code === 0 || lean.code === 1) {
+                fs.writeFileSync(storedPath, JSON.stringify({key: key, results: results}) + '\n');
+            }
+            return results;
+        });
+    }
+
+    /**
      * After a check that found something broken: the same model with every verdict as a theorem that Lean accepts
      * (leanCheck.verdictModule). It has a longer time limit of its own, and the verdicts stand whatever comes of it.
      */
@@ -642,6 +679,9 @@ define([
                 if (program && program.generalModule) {
                     files['General.lean'] = program.generalModule;
                 }
+                if (program && program.agreeModule) {
+                    files['Agree.lean'] = program.agreeModule;
+                }
                 (program && program.library || []).forEach(function (file) {
                     files[path.basename(file)] = fs.readFileSync(path.join(leanDir, file), 'utf8');
                 });
@@ -767,6 +807,8 @@ define([
                     error: results.error,
                     theorems: results.theorems,
                     general: lean.general,
+                    // Per rule: is its generated Lean proved to say what the rule means (research/translation-check)?
+                    translation: lean.translation || [],
                     startedAt: startedAt.toISOString(),
                     seconds: (lean.checkedAt - startedAt.getTime()) / 1000,
                     // Broken rules only: how long the proofs that they are broken took, and what is missing.
@@ -780,7 +822,10 @@ define([
                 return runIncrementalCheck(program, leanDir).then(function (lean) {
                     // Without built constraints there is nothing to state the theorems about.
                     return (lean.modelChecked ? runGeneral(program, leanDir) : Promise.resolve([])).then(function (general) {
-                        Object.assign(lean, {general: general, results: theoremsOf(lean), checkedAt: Date.now()});
+                        lean.general = general;
+                        return lean.modelChecked ? runAgree(program, leanDir) : [];
+                    }).then(function (translation) {
+                        Object.assign(lean, {translation: translation, results: theoremsOf(lean), checkedAt: Date.now()});
                         return runVerdict(program, lean.results, outputOf(lean), leanDir);
                     }).then(function (verdict) {
                         return Object.assign(lean, {verdict: verdict, provedAt: Date.now()});

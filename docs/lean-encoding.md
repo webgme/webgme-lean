@@ -270,6 +270,29 @@ Limits:
 - "Taken away" means left out of the list of P. What else a deletion in WebGME does is not stated.
 - `X_one_P` assumes that the list of P has no repetition.
 
+## Is the generated Lean what the rule says?
+
+The proposition `X` is generated from the rule, so a mistake of the generator could make Lean check something else
+than what the rule says. The translation check closes that gap one rule at a time
+([research/translation-check/plan.md](../research/translation-check/plan.md)). For each rule, the generator also writes:
+
+- `X_rule : WebGMELean.Rules.Rule`, the rule as data, made from the parsed rule alone. What it means is
+  `WebGMELean.Rules.Holds`, defined once in `lean/WebGMELean/Rules.lean` over a raw model in WebGME's own terms.
+- `X_faithful`, the facts about a raw model that the rule relies on: the same elements in each collection, the same
+  attribute values, the same pointers, and for `supported(...)` the same links.
+- `X_agrees : X_faithful ... → (X checked ↔ Holds ... X_rule)`, for every model. Its proof follows the shape of the rule
+  and uses one lemma per construct (`lean/WebGMELean/RulesAgree.lean`). Lean checks it: a translation that says
+  something else is refused, and the refusal names the construct.
+
+These are in `Agree.lean`, which names no model, so it is checked again only when the constraints or the library
+change. `evidence.json` holds the outcome per rule under `translation`: `proved`, `failed` (a generator error), or
+`not covered`, with the form that is not covered yet. Covered now: `forall`, `exists`, `where`, `and`, `or`, `not`,
+`implies`, `==` and `!=` on attributes, elements and pointers, `null`, `isSet`, `T`, `descendants(T)`,
+`descendants(T, x)`, `unique` and `supported`.
+
+Not yet: proving `X_faithful` for the model at hand (Task 3), after which the verdict is a statement about the raw
+model alone. Until then `X_agrees` says that the translation is right whenever the generated model is.
+
 ## Checking constraints only
 
 With CheckWithLean's `constraintsOnly`, Lean gets only the nodes the constraints can read: every node of

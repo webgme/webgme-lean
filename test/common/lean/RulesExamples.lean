@@ -78,6 +78,30 @@ def viaReference : Rule := .supported x (.var 1) "SupportedBy" "Solution" (some 
 theorem goal15ByReference : Holds M m 3 [15, 0] viaReference := by decide
 theorem allGoalsByReference : Holds M m 3 [0] (.all (.descendants "Goal" x) (.lit true) viaReference) := by decide
 theorem notAllGoals : ¬ Holds M m 3 [0] (.all (.descendants "Goal" x) (.lit true) goalSupported) := by decide
+-- A link that leads nowhere supports nothing (docs/lean-encoding.md, "Support"): goal 19 has a link to solution 12, and
+-- link 20, whose dst is null. Without link 20, goal 19 is supported.
+def m2 : Model
+  | .chain 19 => .strs ["Goal", "FCO"]
+  | .chain 18 | .chain 20 => .strs ["SupportedBy", "FCO"]
+  | .kids 0 => .nodes [12, 18, 19, 20]
+  | .ptr 18 "src" => .node 19
+  | .ptr 18 "dst" => .node 12
+  | .ptr 20 "src" => .node 19
+  | .ptr 20 "dst" => .null
+  | q => m q
+def m3 : Model
+  | .kids 0 => .nodes [12, 18, 19]
+  | q => m2 q
+theorem danglingLink : ¬ Holds M m2 3 [19, 0] goalSupported := by decide
+theorem withoutDangling : Holds M m3 3 [19, 0] goalSupported := by decide
+-- A link to a node outside the checked part leads nowhere too.
+def m4 : Model
+  | .ptr 20 "dst" => .node 99
+  | q => m2 q
+theorem outsideLink : ¬ Holds M m4 3 [19, 0] goalSupported := by decide
+-- unique: the two targets have labels "T" and "" (the default); the refs all read "".
+theorem targetLabelsUnique : Holds M m 3 [0] (.unique (.children "Target" x) "label") := by decide
+theorem refLabelsNotUnique : ¬ Holds M m 3 [0] (.unique refs "label") := by decide
 -- `descendants` goes only as deep as asked.
 theorem depthZero : ¬ Holds M m 0 [0] (.any (.descendants "Goal" x) (.lit true) (.lit true)) := by decide
 
@@ -101,3 +125,8 @@ end RulesExamples
 #print axioms RulesExamples.allGoalsByReference
 #print axioms RulesExamples.notAllGoals
 #print axioms RulesExamples.depthZero
+#print axioms RulesExamples.danglingLink
+#print axioms RulesExamples.withoutDangling
+#print axioms RulesExamples.outsideLink
+#print axioms RulesExamples.targetLabelsUnique
+#print axioms RulesExamples.refLabelsNotUnique

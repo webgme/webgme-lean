@@ -20,6 +20,10 @@ First release, to become 0.1.0.
   records both (`_nullPointers`). `x->p == null` keeps its meaning, "has no target", for both.
 - `WebGMELean.Rules`: the rule language as data and what a rule means (`Holds`) over a raw model in WebGME's terms, the
   reference that generated rules are to be proved against (research/translation-check/plan.md).
+- The translation check: for each rule, `X_rule` (the rule as data), `X_faithful` and `X_agrees`, which proves that the
+  generated proposition holds exactly when the rule does, for every model with those facts. `evidence.json` reports it per
+  rule under `translation`. `Rules.lean` now reads a link of `supported(...)` that leads nowhere as the generator does: it
+  supports nothing. `unique` is in the rule language as data.
 - `_ptr_faithful_N`: on every run, Lean proves that each typed pointer field agrees with the pointer recorded in `_pointers`. A
   failed self-check of the generator is now a tool error with no verdict.
 - The *ConstraintManager* tab for writing and checking rules, and the CheckWithLean plugin for scripts.

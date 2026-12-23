@@ -2642,6 +2642,653 @@
         ''
     ];
 
+    /*
+     * The translation check (research/translation-check/plan.md, Task 2). Each rule is written a second time,
+     * as data (`X_rule : WebGMELean.Rules.Rule`), by ruleData, which reads only the parsed rule. Then
+     * `X_agrees` says that the generated proposition `X` holds exactly when `X_rule` holds in the sense of
+     * `WebGMELean.Rules.Holds`, for every model that agrees with the generated one in the facts of
+     * `X_faithful`. agreeProof writes its proof in the shape of the generated proposition, from the lemmas of
+     * lean/WebGMELean/RulesAgree.lean; Lean checks it, so a mistake there makes the proof fail, not a wrong claim.
+     * A form that is not covered yet leaves the rule's translation unchecked, with the reason.
+     */
+    var RULES = 'WebGMELean.Rules.';
+
+    function notCovered(what) {
+        var err = new Error(what);
+        err.notCovered = true;
+        throw err;
+    }
+
+    // ---- The rule as data. Reads only the parsed rule: no types, no generated Lean. ----
+
+    function ruleVar(vars, name) {
+        var index = vars.indexOf(name);
+        if (index === -1) {
+            notCovered('the name ' + name + ' is not a variable of the rule');
+        }
+        return '(.var ' + index + ')';
+    }
+
+    function ruleTerm(expr, vars) {
+        if (expr.k === 'name') {
+            return ruleVar(vars, expr.name);
+        }
+        if (expr.k === 'str') {
+            return '(.lit (.str ' + leanString(expr.v) + '))';
+        }
+        if (expr.k === 'num') {
+            if (Number.isInteger(expr.v)) {
+                return '(.lit (.int ' + (expr.v < 0 ? '(' + expr.v + ')' : String(expr.v)) + '))';
+            }
+            return '(.lit (.num ' + String(expr.v) + '))';
+        }
+        if (expr.k === 'bool') {
+            return '(.lit (.bool ' + (expr.v ? 'true' : 'false') + '))';
+        }
+        if (expr.k === 'attr' && ['parent', 'children', 'siblings'].indexOf(expr.name) === -1) {
+            return '(.attr ' + ruleTerm(expr.expr, vars) + ' ' + leanString(expr.name) + ')';
+        }
+        if (expr.k === 'ptr') {
+            return '(.ptr ' + ruleTerm(expr.expr, vars) + ' ' + leanString(expr.name) + ')';
+        }
+        return notCovered(describeForm(expr));
+    }
+
+    // `T` (the scope's T children) or `descendants(T[, x])`.
+    function ruleColl(within, concept, below, vars) {
+        var scope = '(.var ' + vars.length + ')';
+        if (within === 'children') {
+            return '(.children ' + leanString(concept) + ' ' + scope + ')';
+        }
+        if (within === 'descendants') {
+            return '(.descendants ' + leanString(concept) + ' ' + (below ? ruleVar(vars, below) : scope) + ')';
+        }
+        return notCovered('a quantifier over a collection other than T or descendants(T)');
+    }
+
+    function ruleCollArg(arg, vars) {
+        if (arg && arg.k === 'name') {
+            return ruleColl('children', arg.name, null, vars);
+        }
+        if (arg && arg.k === 'call' && arg.name === 'descendants') {
+            return ruleColl('descendants', descendantsArg(arg), descendantsBelow(arg), vars);
+        }
+        return notCovered('a collection other than T or descendants(T)');
+    }
+
+    function ruleData(expr, vars) {
+        var inner;
+        var value;
+        var parts;
+        if (expr.k === 'bool') {
+            return '(.lit ' + (expr.v ? 'true' : 'false') + ')';
+        }
+        if (expr.k === 'not') {
+            return '(.not ' + ruleData(expr.expr, vars) + ')';
+        }
+        if (expr.k === 'quant') {
+            if (expr.q !== 'forall' && expr.q !== 'exists') {
+                notCovered('`' + expr.q + '`');
+            }
+            inner = [expr.variable].concat(vars);
+            return '(' + (expr.q === 'forall' ? '.all ' : '.any ') + ruleColl(expr.within, expr.domain, expr.below, vars) +
+                ' ' + (expr.condition ? ruleData(expr.condition, inner) : '(.lit true)') + ' ' + ruleData(expr.body, inner) + ')';
+        }
+        if (expr.k === 'bin' && (expr.op === 'and' || expr.op === 'or' || expr.op === 'implies')) {
+            return '(' + {and: '.and ', or: '.or ', implies: '.implies '}[expr.op] + ruleData(expr.left, vars) + ' ' +
+                ruleData(expr.right, vars) + ')';
+        }
+        if (expr.k === 'bin' && (expr.op === '==' || expr.op === '!=')) {
+            if (expr.left.k === 'null' || expr.right.k === 'null') {
+                value = expr.left.k === 'null' ? expr.right : expr.left;
+                // `x->p == null`: the pointer has no target. Through another pointer, the value is missing.
+                inner = value.k === 'ptr' && !optionValued(value.expr) ?
+                    '(.noTarget ' + ruleTerm(value.expr, vars) + ' ' + leanString(value.name) + ')' :
+                    '(.eq ' + ruleTerm(value, vars) + ' (.lit .null))';
+            } else {
+                inner = '(.eq ' + ruleTerm(expr.left, vars) + ' ' + ruleTerm(expr.right, vars) + ')';
+            }
+            return expr.op === '==' ? inner : '(.not ' + inner + ')';
+        }
+        if (expr.k === 'call' && expr.name === 'isSet' && expr.args.length === 1 && expr.args[0].k === 'ptr') {
+            return '(.isSet ' + ruleTerm(expr.args[0].expr, vars) + ' ' + leanString(expr.args[0].name) + ')';
+        }
+        if (expr.k === 'call' && expr.name === 'unique' && expr.args.length === 2) {
+            value = expr.args[1].k === 'name' ? expr.args[1].name : expr.args[1].v;
+            return '(.unique ' + ruleCollArg(expr.args[0], vars) + ' ' + leanString(value) + ')';
+        }
+        if (expr.k === 'call' && expr.name === 'supported') {
+            parts = supportArgs(expr);
+            if (parts.where) {
+                notCovered('`eventually`');
+            }
+            return '(.supported ' + ruleTerm(parts.item, vars) + ' (.var ' + vars.length + ') ' + leanString(parts.connection) +
+                ' ' + leanString(parts.evidence) + ' ' + (parts.reference ? '(some (' + leanString(parts.reference) + ', ' +
+                leanString(parts.pointer) + '))' : 'none') + ')';
+        }
+        if (expr.k === 'attr' && ['parent', 'children', 'siblings'].indexOf(expr.name) === -1) {
+            // A Boolean attribute on its own.
+            return '(.eq ' + ruleTerm(expr, vars) + ' (.lit (.bool true)))';
+        }
+        return notCovered(describeForm(expr));
+    }
+
+    function describeForm(expr) {
+        if (expr.k === 'call') {
+            return '`' + expr.name + '(...)`';
+        }
+        if (expr.k === 'bin') {
+            return '`' + expr.op + '`';
+        }
+        if (expr.k === 'attr') {
+            return '`.' + expr.name + '`';
+        }
+        if (expr.k === 'set') {
+            return 'sets';
+        }
+        return 'this form (' + expr.k + ')';
+    }
+
+    // ---- The proof, in the shape of the generated proposition ----
+
+    // How a typed value is read as a `Val`, and the laws that relate its `=` and `==` to `Val.same`.
+    function encoding(kind) {
+        var node;
+        if (kind === 'String' || kind === 'Int' || kind === 'Bool') {
+            var short = {String: 'str', Int: 'int', Bool: 'bool'}[kind];
+            return {kind: kind, enc: RULES + 'Val.' + short, eqLaw: RULES + 'eq_' + short, beqLaw: RULES + 'beq_' + short};
+        }
+        if (kind === 'Float') {
+            return {kind: kind, enc: RULES + 'Val.num', eqLaw: null, beqLaw: RULES + 'beq_num'};
+        }
+        if (kind.indexOf('node:') === 0) {
+            node = kind.slice(5);
+            return {kind: kind, node: node, enc: '(fun _x : ' + node + ' => ' + RULES + 'Val.node _x._id.key)',
+                beqLaw: '(' + RULES + 'beq_node (fun _x : ' + node + ' => _x._id.key) (fun _a _b => _beq_key _a._id _b._id))'};
+        }
+        if (kind.indexOf('opt:') === 0) {
+            node = kind.slice(4);
+            return {kind: kind, node: node, optional: true,
+                enc: '(fun _o : Option ' + node + ' => ' + RULES + 'Val.opt (_o.map fun _x => ' + RULES + 'Val.node _x._id.key))',
+                beqLaw: '(' + RULES + 'beq_opt _ ' + encoding('node:' + node).beqLaw + ' (fun _ => rfl) (fun _ => rfl))'};
+        }
+        if (kind === 'ids') {
+            return {kind: kind, optional: true, ids: true,
+                enc: '(fun _o : Option _NodeId => ' + RULES + 'Val.opt (_o.map fun _i => ' + RULES + 'Val.node _i.key))',
+                beqLaw: '(' + RULES + 'beq_opt _ (fun _a _b => _beq_key _a _b) (fun _ => rfl) (fun _ => rfl))'};
+        }
+        return notCovered('values of type ' + kind);
+    }
+
+    function agreeContext(types, scopeType) {
+        return {types: types, scopeType: scopeType, env: {model: 'checked', vars: {}}, binders: [], facts: [], factKeys: {},
+            hyps: 0, inv: false};
+    }
+
+    function envList(ctx) {
+        return '[' + ctx.binders.map(function (binder) { return binder.lean + '._id.key'; }).concat('checked._id.key').join(', ') + ']';
+    }
+
+    // A fact for X_faithful, for every element of the binders it names (outermost first). Returns how the
+    // proof refers to it.
+    function agreeFact(ctx, over, statement) {
+        var text = over.map(function (binder) {
+            return '∀ ' + binder.lean + ' ∈ ' + binder.list + ', ';
+        }).join('') + statement;
+        var name = ctx.factKeys[text];
+        if (!name) {
+            name = '_f' + ctx.facts.length;
+            ctx.factKeys[text] = name;
+            ctx.facts.push('  ' + name + ' : ' + text);
+        }
+        return '(_rf.' + name + over.map(function (binder) { return ' ' + binder.lean + ' ' + binder.hyp; }).join('') + ')';
+    }
+
+    function binderOf(ctx, expr) {
+        var bound = expr && expr.k === 'name' ? boundVar(ctx.env, expr.name) : null;
+        var found = null;
+        if (!bound) {
+            return null;
+        }
+        ctx.binders.forEach(function (binder) {
+            if (!found && binder.name === expr.name) {
+                found = binder;
+            }
+        });
+        return found;
+    }
+
+    function attributeKind(typeName, name, types) {
+        var found = name === 'name' ? 'String' : null;
+        inherited(types, typeName, 'attributes').forEach(function (attribute) {
+            if (attribute.name === name) {
+                found = attribute.leanType || 'String';
+            }
+        });
+        return found;
+    }
+
+    function pointerKind(typeName, name, types) {
+        var targets = null;
+        inherited(types, typeName, 'pointers').forEach(function (pointer) {
+            if (pointer.name === name) {
+                targets = pointer.targetTypes || [];
+            }
+        });
+        if (!targets) {
+            return notCovered('a pointer the concept does not have');
+        }
+        if (holdsIds(types, declaringType(types, typeName, 'pointers', name), targets)) {
+            return 'ids';
+        }
+        if (targets.length !== 1) {
+            return notCovered('a pointer to several concepts');
+        }
+        return 'opt:' + leanIdent(targets[0]);
+    }
+
+    // A term: a proof of `evalT ... = enc value`, and the encoding.
+    function agreeTerm(expr, ctx) {
+        var binder;
+        var kind;
+        if (expr.k === 'name') {
+            binder = binderOf(ctx, expr);
+            if (!binder) {
+                return notCovered('the name ' + expr.name);
+            }
+            return {proof: '(' + RULES + 'ev_var rfl)', enc: encoding('node:' + binder.typeName)};
+        }
+        if (expr.k === 'str') {
+            return {proof: RULES + 'ev_lit', enc: encoding('String'), literal: true};
+        }
+        if (expr.k === 'bool') {
+            return {proof: RULES + 'ev_lit', enc: encoding('Bool'), literal: true};
+        }
+        if (expr.k === 'num') {
+            if (!Number.isInteger(expr.v)) {
+                return {proof: RULES + 'ev_lit', enc: encoding('Float'), literal: true};
+            }
+            return {proof: RULES + 'ev_lit', enc: encoding('Int'), literal: true, integer: true};
+        }
+        binder = expr.expr && binderOf(ctx, expr.expr);
+        if (expr.k === 'attr' && binder && ['parent', 'children', 'siblings'].indexOf(expr.name) === -1) {
+            kind = attributeKind(binder.typeName, expr.name, ctx.types);
+            if (!kind) {
+                return notCovered('an attribute the concept does not have');
+            }
+            var enc = encoding(kind);
+            return {proof: '(' + RULES + 'ev_attr (' + RULES + 'ev_var rfl) ' + agreeFact(ctx, binder.over,
+                RULES + 'attrOf _rM _rm ' + binder.lean + '._id.key ' + leanString(expr.name) + ' = ' + enc.enc + ' ' +
+                binder.lean + '.' + leanIdent(expr.name)) + ')', enc: enc};
+        }
+        if (expr.k === 'ptr' && binder) {
+            kind = pointerKind(binder.typeName, expr.name, ctx.types);
+            var penc = encoding(kind);
+            return {proof: '(' + RULES + 'ev_ptr (' + RULES + 'ev_var rfl) ' + agreeFact(ctx, binder.over,
+                RULES + 'target _rM _rm ' + binder.lean + '._id.key ' + leanString(expr.name) + ' = ' + RULES + 'Val.opt (' +
+                binder.lean + '.' + leanIdent(expr.name) + '.map fun _y => .node ' + (kind === 'ids' ? '_y.key' : '_y._id.key') +
+                ')') + ')', enc: penc};
+        }
+        return notCovered(expr.k === 'attr' || expr.k === 'ptr' ? 'reading through a pointer' : describeForm(expr));
+    }
+
+    // The concept two node encodings are compared at: the one the other specializes.
+    function commonNode(a, b, types) {
+        if (a === b) {
+            return a;
+        }
+        if (typeChain(types, a).map(leanIdent).indexOf(b) !== -1) {
+            return b;
+        }
+        if (typeChain(types, b).map(leanIdent).indexOf(a) !== -1) {
+            return a;
+        }
+        return notCovered('elements of unrelated concepts compared');
+    }
+
+    // The encoding both sides of `==` are read with.
+    function comparedEncoding(left, right, ctx) {
+        var l = left.enc;
+        var r = right.enc;
+        if (l.node && r.node) {
+            var node = commonNode(l.node, r.node, ctx.types);
+            return encoding((l.optional || r.optional ? 'opt:' : 'node:') + node);
+        }
+        if (l.ids && r.ids) {
+            return l;
+        }
+        if (l.ids || r.ids) {
+            return notCovered('a pointer that holds ids, compared with ==');
+        }
+        if (l.kind !== r.kind) {
+            if ((l.kind === 'Float' && right.integer) || (r.kind === 'Float' && left.integer)) {
+                return notCovered('a decimal number compared with an integer');
+            }
+            return notCovered('values of different types compared');
+        }
+        return l;
+    }
+
+    function agreeQuant(expr, ctx, prop) {
+        var domain = quantDomain(expr, ctx.types, ctx.scopeType, ctx.env.model, ctx.env);
+        var leanVar = leanIdent(expr.variable);
+        var below;
+        var coll;
+        var binder;
+        var saved = {env: ctx.env, binders: ctx.binders};
+        var key = '(fun _x : ' + leanIdent(domain.elementType) + ' => _x._id.key)';
+        var cond = null;
+        var body;
+        if (!prop) {
+            notCovered('a quantifier inside a value');
+        }
+        if (expr.q !== 'forall' && expr.q !== 'exists') {
+            notCovered('`' + expr.q + '`');
+        }
+        if (expr.within === 'children') {
+            coll = '(' + RULES + 'same_children rfl ' + agreeFact(ctx, [], RULES + 'SameNodes (' + RULES + 'childrenOf _rm ' +
+                leanString(expr.domain) + ' checked._id.key) ((' + domain.list + ').map ' + key + ') = true') + ')';
+        } else if (expr.within === 'descendants') {
+            below = expr.below ? binderOf(ctx, {k: 'name', name: expr.below}) : null;
+            if (expr.below && !below) {
+                notCovered('descendants below a name that is not a variable');
+            }
+            coll = '(' + RULES + 'same_descendants rfl ' + agreeFact(ctx, below ? below.over : [], RULES + 'SameNodes (' + RULES +
+                'descendantsOf _rm _rd ' + leanString(expr.domain) + ' ' + (below ? below.lean : 'checked') +
+                '._id.key) ((' + domain.list + ').map ' + key + ') = true') + ')';
+        } else {
+            notCovered('a quantifier over a collection other than T or descendants(T)');
+        }
+        binder = {name: expr.variable, lean: leanVar, typeName: leanIdent(domain.elementType), list: domain.list,
+            hyp: '_rh' + (ctx.hyps++)};
+        binder.over = (below ? below.over : []).concat([binder]);
+        ctx.env = {model: ctx.env.model, vars: Object.create(ctx.env.vars)};
+        ctx.env.vars[expr.variable] = {lean: leanVar, typeName: domain.elementType};
+        ctx.binders = [binder].concat(ctx.binders);
+        if (expr.condition) {
+            cond = agreeProp(expr.condition, ctx);
+        }
+        body = agreeProp(expr.body, ctx);
+        ctx.env = saved.env;
+        ctx.binders = saved.binders;
+        return '(' + RULES + 'ag_' + (expr.q === 'forall' ? 'all' : 'any') + (cond ? '_where' : '') + ' ' + key + ' ' + coll +
+            (cond ? ' (fun ' + leanVar + ' ' + binder.hyp + ' => ' + cond + ')' : '') +
+            ' (fun ' + leanVar + ' ' + binder.hyp + ' => ' + body + '))';
+    }
+
+    // A comparison stated with ids (byIds): a pointer and an element.
+    function agreeIds(expr, ctx) {
+        var ptrFirst = expr.left.k === 'ptr';
+        var ptr = ptrFirst ? expr.left : expr.right;
+        var node = ptrFirst ? expr.right : expr.left;
+        var owner = ptr.k === 'ptr' ? binderOf(ctx, ptr.expr) : null;
+        if (expr.op === 'in' || !owner || !binderOf(ctx, node)) {
+            return notCovered(expr.op === 'in' ? '`in`' : 'parents, children or siblings compared');
+        }
+        var p = agreeTerm(ptr, ctx);
+        var n = agreeTerm(node, ctx);
+        var name = 'ag_' + (expr.op === '==' ? 'eq' : 'ne') + (p.enc.ids ? '_idv' : '_ids') + (ptrFirst ? '' : '\'');
+        return '(' + RULES + name + ' _NodeId.key _key_inj ' + (p.enc.ids ? '' : '(fun _e : ' + p.enc.node + ' => _e._id) ') +
+            p.proof + ' ' + n.proof + ')';
+    }
+
+    function agreeUnique(expr, ctx) {
+        var arg = expr.args[0];
+        var attrName = expr.args[1].name || expr.args[1].v;
+        var elementType = collectionElementType(arg, ctx.types, ctx.scopeType);
+        var list = wrapped(translateExpr(arg, ctx.env, ctx.types, ctx.scopeType));
+        var key = '(fun _x : ' + leanIdent(elementType) + ' => _x._id.key)';
+        var enc = encoding(attributeKind(elementType, attrName, ctx.types));
+        var coll;
+        var item = {lean: '_x', list: list, hyp: '_rhx'};
+        if (arg.k === 'name') {
+            coll = '(' + RULES + 'same_children rfl ' + agreeFact(ctx, [], RULES + 'SameNodes (' + RULES + 'childrenOf _rm ' +
+                leanString(arg.name) + ' checked._id.key) (' + list + '.map ' + key + ') = true') + ')';
+        } else if (descendantsBelow(arg)) {
+            return notCovered('unique over descendants(T, x)');
+        } else {
+            coll = '(' + RULES + 'same_descendants rfl ' + agreeFact(ctx, [], RULES + 'SameNodes (' + RULES +
+                'descendantsOf _rm _rd ' + leanString(descendantsArg(arg)) + ' checked._id.key) (' + list + '.map ' + key +
+                ') = true') + ')';
+        }
+        return '(' + RULES + 'ag_unique ' + key + ' (fun _e : ' + leanIdent(elementType) + ' => _e.' + leanIdent(attrName) + ') ' +
+            enc.enc + ' ' + enc.eqLaw + ' ' + coll + ' ' + agreeFact(ctx, [], '(' + list + '.map ' + key + ').Nodup') + ' ' +
+            '(fun _x _rhx => ' + agreeFact(ctx, [item], RULES + 'attrOf _rM _rm _x._id.key ' + leanString(attrName) + ' = ' +
+            enc.enc + ' _x.' + leanIdent(attrName)) + '))';
+    }
+
+    function agreeSupported(expr, ctx) {
+        var parts = supportArgs(expr);
+        var item = binderOf(ctx, parts.item);
+        var scope = leanIdent(ctx.scopeType);
+        var num = '(fun _n => _Numbered.number ' + scope + ' (⟨_n⟩ : _NodeId))';
+        var missing = '(_Numbered.missing ' + scope + ')';
+        var numOr = '(' + RULES + 'numOr ' + num + ' ' + missing + ')';
+        var step = '(' + RULES + 'Links.step ' + numOr + ' ' + missing + ')';
+        var ref = parts.reference ? '(some (' + leanString(parts.reference) + ', ' + leanString(parts.pointer) + '))' : 'none';
+        var links = '(' + RULES + 'argument _rM _rm _rd [checked._id.key] (.var 0) ' + leanString(parts.connection) + ' ' +
+            leanString(parts.evidence) + ' ' + ref + ')';
+        function all(concept) {
+            return {list: descendantsCollection(concept, 'checked'), key: '(fun _x : ' + leanIdent(concept) + ' => _x._id.key)',
+                type: leanIdent(concept)};
+        }
+        function same(concept, part) {
+            return agreeFact(ctx, [], RULES + 'SameNodes (' + RULES + 'descendantsOf _rm _rd ' + leanString(concept) +
+                ' checked._id.key) (' + part.list + '.map ' + part.key + ') = true');
+        }
+        var conn = all(parts.connection);
+        var evidence = all(parts.evidence);
+        var linkArrow = '(fun (_c : ' + conn.type + ') => _arrow ' + scope + ' (_c._pointers.lookup "src") (_c._pointers.lookup "dst"))';
+        var arrows;
+        var refs;
+        var refArrow;
+        if (parts.where) {
+            notCovered('`eventually`');
+        }
+        if (!item) {
+            notCovered('supported(...) of something other than a variable');
+        }
+        ctx.inv = true;
+        var linkFact = agreeFact(ctx, [{lean: '_c', list: conn.list, hyp: '_rhc'}], '_arrow ' + scope +
+            ' (_c._pointers.lookup "src") (_c._pointers.lookup "dst") = (' + RULES + 'linkArrow _rm _c._id.key).map ' + step);
+        if (parts.reference) {
+            refs = all(parts.reference);
+            refArrow = '(fun (_r : ' + refs.type + ') => _arrow ' + scope + ' (some _r._id) (_r._pointers.lookup ' +
+                leanString(parts.pointer) + '))';
+            arrows = '(' + RULES + 'arrows_same ' + conn.key + ' ' + refs.key + ' ' + linkArrow + ' ' + refArrow + ' (' + RULES +
+                'linkArrow _rm) (fun _n => (_n, ' + RULES + 'endOf _rm (_rm (.ptr _n ' + leanString(parts.pointer) + ')))) ' + step +
+                ' ' + same(parts.connection, conn) + ' ' + same(parts.reference, refs) + ' (fun _c _rhc => ' + linkFact + ') ' +
+                '(fun _r _rhr => ' + agreeFact(ctx, [{lean: '_r', list: refs.list, hyp: '_rhr'}], '_arrow ' + scope +
+                ' (some _r._id) (_r._pointers.lookup ' + leanString(parts.pointer) + ') = some (' + step + ' (_r._id.key, ' + RULES +
+                'endOf _rm (_rm (.ptr _r._id.key ' + leanString(parts.pointer) + '))))') + '))';
+        } else {
+            arrows = '(' + RULES + 'arrows_same\' ' + conn.key + ' ' + linkArrow + ' (' + RULES + 'linkArrow _rm) ' + step + ' ' +
+                same(parts.connection, conn) + ' (fun _c _rhc => ' + linkFact + '))';
+        }
+        var evidenceProof = '(' + RULES + 'evidence_same ' + evidence.key + ' (fun (_e : ' + evidence.type + ') => _Numbered.number ' +
+            scope + ' _e._id) ' + numOr + ' ' + same(parts.evidence, evidence) + ' (fun _e _rhe => ' +
+            agreeFact(ctx, [{lean: '_e', list: evidence.list, hyp: '_rhe'}], '_Numbered.number ' + scope + ' _e._id = some (' +
+            numOr + ' _e._id.key)') + '))';
+        return '(' + RULES + 'ag_supported (' + supportName(parts) + ' checked) ' + num + ' ' + missing + ' _rinv ' + links +
+            ' rfl (' + RULES + 'ev_var rfl) ' + arrows + ' ' + evidenceProof + ' ' +
+            agreeFact(ctx, [], '∀ _n ∈ ' + links + '.nodes, ' + RULES + 'Numbered ' + num + ' ' + missing + ' _rinv _n = true') + ' ' +
+            agreeFact(ctx, item.over, RULES + 'Numbered ' + num + ' ' + missing + ' _rinv ' + item.lean + '._id.key = true') + ')';
+    }
+
+    // A proof of `P ↔ Holds ...`, where P is what translateProp writes for expr. Follows translateProp case by case.
+    function agreeProp(expr, ctx) {
+        var left;
+        var right;
+        var enc;
+        if (expr.k === 'bool') {
+            return RULES + (expr.v ? 'ag_true' : 'ag_false');
+        }
+        if (expr.k === 'not') {
+            return '(' + RULES + 'ag_not ' + agreeProp(expr.expr, ctx) + ')';
+        }
+        if (expr.k === 'quant') {
+            return agreeQuant(expr, ctx, true);
+        }
+        if (expr.k === 'call' && expr.name === 'unique') {
+            return agreeUnique(expr, ctx);
+        }
+        if (expr.k === 'call' && expr.name === 'supported') {
+            return agreeSupported(expr, ctx);
+        }
+        if (expr.k === 'call' && (expr.name === 'reachableStd' || expr.name === 'reachableBy' ||
+                (helpers[expr.name] && helpers[expr.name].returns === 'Prop'))) {
+            return notCovered(describeForm(expr));
+        }
+        if (expr.k === 'bin') {
+            if (expr.op === 'and' || expr.op === 'or' || expr.op === 'implies') {
+                return '(' + RULES + {and: 'ag_and ', or: 'ag_or ', implies: 'ag_imp '}[expr.op] + agreeProp(expr.left, ctx) + ' ' +
+                    agreeProp(expr.right, ctx) + ')';
+            }
+            if ((expr.op === 'in' || expr.op === '==' || expr.op === '!=') && byIds(expr, ctx.env, ctx.types, ctx.scopeType)) {
+                return agreeIds(expr, ctx);
+            }
+            if (['==', '!=', '<', '>', '<=', '>='].indexOf(expr.op) !== -1 && comparable(expr, ctx.env, ctx.types)) {
+                if (expr.op !== '==' && expr.op !== '!=') {
+                    return notCovered('`' + expr.op + '`');
+                }
+                left = agreeTerm(expr.left, ctx);
+                right = agreeTerm(expr.right, ctx);
+                // A Nat literal is read at the attribute's type, Int.
+                enc = left.literal && !right.literal ? right.enc : left.enc;
+                return '(' + RULES + (expr.op === '==' ? 'ag_eq ' : 'ag_ne ') + enc.enc + ' ' + enc.eqLaw + ' ' + left.proof + ' ' +
+                    right.proof + ')';
+            }
+        }
+        return agreeBool(expr, ctx);
+    }
+
+    // A proof of `(B = true) ↔ Holds ...`, where B is what translateExpr writes for expr. Follows translateExpr.
+    function agreeBool(expr, ctx) {
+        var value;
+        var owner;
+        var left;
+        var right;
+        var enc;
+        if (expr.k === 'bool') {
+            return 'Iff.rfl';
+        }
+        if (expr.k === 'not') {
+            return '(' + RULES + 'bg_not ' + agreeBool(expr.expr, ctx) + ')';
+        }
+        if (expr.k === 'attr' && ['parent', 'children', 'siblings'].indexOf(expr.name) === -1) {
+            value = agreeTerm(expr, ctx);
+            if (value.enc.kind !== 'Bool') {
+                return notCovered('a value that is not true or false, used as a condition');
+            }
+            return '(' + RULES + 'ag_flag ' + value.proof + ')';
+        }
+        if (expr.k === 'call' && expr.name === 'isSet') {
+            owner = expr.args[0] && expr.args[0].k === 'ptr' ? binderOf(ctx, expr.args[0].expr) : null;
+            if (!owner) {
+                return notCovered('isSet through a pointer');
+            }
+            var pname = leanString(expr.args[0].name);
+            return '(' + RULES + 'ag_isSet rfl ' + agreeFact(ctx, owner.over, RULES + 'setPtr _rm ' + owner.lean + '._id.key ' + pname +
+                ' = ((' + owner.lean + ')._pointers.any (fun p => p.1 == ' + pname + ') || (' + owner.lean +
+                ')._nullPointers.contains ' + pname + ')') + ')';
+        }
+        if (expr.k === 'quant') {
+            return agreeQuant(expr, ctx, false);
+        }
+        if (expr.k === 'bin') {
+            if (expr.op === 'implies') {
+                return '(' + RULES + 'bg_imp ' + agreeBool(expr.left, ctx) + ' ' + agreeBool(expr.right, ctx) + ')';
+            }
+            if ((expr.op === '==' || expr.op === '!=') && (expr.left.k === 'null' || expr.right.k === 'null')) {
+                value = expr.left.k === 'null' ? expr.right : expr.left;
+                owner = value.k === 'ptr' && !optionValued(value.expr) ? binderOf(ctx, value.expr) : null;
+                if (!owner) {
+                    return notCovered(value.k === 'ptr' && !optionValued(value.expr) ? 'null tested on something other than a variable' :
+                        'null tested through a pointer');
+                }
+                var name = leanString(value.name);
+                return '(' + RULES + (expr.op === '!=' ? 'ag_has' : 'ag_none') + ' rfl ' + agreeFact(ctx, owner.over, RULES + 'hasTarget _rm ' +
+                    owner.lean + '._id.key ' + name + ' = ((' + owner.lean + ')._pointers.any fun p => p.1 == ' + name + ')') + ')';
+            }
+            if ((expr.op === 'in' || expr.op === '==' || expr.op === '!=') && byIds(expr, ctx.env, ctx.types, ctx.scopeType)) {
+                return notCovered('elements compared by id inside a value');
+            }
+            if (expr.op === 'and' || expr.op === 'or') {
+                return '(' + RULES + (expr.op === 'and' ? 'bg_and ' : 'bg_or ') + agreeBool(expr.left, ctx) + ' ' +
+                    agreeBool(expr.right, ctx) + ')';
+            }
+            if (expr.op === '==' || expr.op === '!=') {
+                left = agreeTerm(expr.left, ctx);
+                right = agreeTerm(expr.right, ctx);
+                enc = comparedEncoding(left, right, ctx);
+                return '(' + RULES + (expr.op === '==' ? 'ag_beq ' : 'ag_bne ') + enc.enc + ' ' + enc.beqLaw + ' ' + left.proof + ' ' +
+                    right.proof + ')';
+            }
+        }
+        return notCovered(describeForm(expr));
+    }
+
+    /**
+     * X_faithful, X_rule and X_agrees for one rule, or the reason its translation cannot be checked yet.
+     * `params` are the def's own parameters, after `(checked : Scope)`.
+     */
+    function agreement(constraint, types, scopeType, binders) {
+        var name = leanIdent(constraint.name);
+        var rule;
+        var proof;
+        var ctx = agreeContext(types, scopeType);
+        try {
+            rule = ruleData(constraint.body, []);
+            proof = agreeProof(constraint.body, ctx);
+        } catch (err) {
+            if (!err.notCovered) {
+                throw err;
+            }
+            return {name: constraint.name, covered: false, reason: err.message};
+        }
+        var meta = '(_rM : ' + RULES + 'Meta) (_rm : ' + RULES + 'Model) (_rd : Nat)' + (ctx.inv ? ' (_rinv : Nat → Nat)' : '');
+        var params = ' (checked : ' + leanIdent(scopeType) + ')' + (binders ? ' ' + binders : '');
+        var args = '_rM _rm _rd' + (ctx.inv ? ' _rinv' : '') + ' checked';
+        var faithful = leanIdent(constraint.name + '_faithful');
+        return {
+            name: constraint.name,
+            covered: true,
+            theorem: constraint.name + '_agrees',
+            source: [
+                '/-- What ' + name + '_agrees needs of a model: it has the same elements, values and links as the generated one, ' +
+                    'where the rule reads them. -/',
+                'structure ' + faithful + ' ' + meta + params + ' : Prop where'
+            ].concat(ctx.facts.length ? ctx.facts : ['  _none : True']).concat([
+                '',
+                '/-- ' + name + ' as data: what it means is `WebGMELean.Rules.Holds` of this. -/',
+                'def ' + leanIdent(constraint.name + '_rule') + ' : ' + RULES + 'Rule :=',
+                '  ' + rule,
+                '',
+                '/-- The generated ' + name + ' holds exactly when the rule does, in every model with the facts of ' + faithful + '. -/',
+                'theorem ' + leanIdent(constraint.name + '_agrees') + ' ' + meta + params + ' (_rf : ' + faithful + ' ' + args + ') :',
+                '    ' + name + ' checked ↔ ' + RULES + 'Holds _rM _rm _rd [checked._id.key] ' + leanIdent(constraint.name + '_rule') +
+                    ' := by',
+                '  unfold ' + name + ' ' + leanIdent(constraint.name + '_rule'),
+                '  exact ' + proof,
+                ''
+            ]).join('\n')
+        };
+    }
+
+    function agreeProof(expr, ctx) {
+        return agreeProp(expr, ctx);
+    }
+
+    // `_NodeId` is a structure around its number: equal ids have equal numbers, and `==` compares the numbers.
+    var AGREE_PRELUDE = [
+        'theorem _key_inj (a b : _NodeId) : a = b ↔ a.key = b.key := by',
+        '  cases a; cases b; simp',
+        '',
+        'theorem _beq_key (a b : _NodeId) : (a == b) = (a.key == b.key) := by',
+        '  apply Bool.eq_iff_iff.mpr; simp [_key_inj]',
+        ''
+    ];
+
     function buildProgram(options) {
         var domainSource = String(options && options.domainSource || '');
         var scopeType = options && options.scopeType || '';
@@ -2676,6 +3323,7 @@
         var theories = [];
         var reads = [];
         var always = [];
+        var agreements = [];
 
         if (!scopeType || !types[scopeType]) {
             return fail('Lean has no structure for ' + (scopeType || 'the model') + '.');
@@ -2770,12 +3418,14 @@
                     var unshown = notShownRule(constraint);
                     always.push(unshown.record);
                     theorems = theorems.concat(unshown.theorems);
+                    agreements.push({name: constraint.name, covered: false, reason: 'not shown for this model'});
                     return;
                 }
                 if (isAlways(constraint)) {
                     always.push(alwaysRule(constraint, theories, types, scopeType));
                     constraintDefs = constraintDefs.concat(constraint.definition);
                     theorems = theorems.concat(constraint.theorems, '#print axioms ' + leanIdent(constraint.name + '_holds'), '');
+                    agreements.push({name: constraint.name, covered: false, reason: '`always`, `never` or `eventually`'});
                     return;
                 }
                 var expr = translateProp(constraint.body, env, types, scopeType);
@@ -2801,6 +3451,7 @@
                 theorems.push('#print axioms ' + leanIdent(constraint.name + '_holds'));
                 theorems.push('');
                 general = general.concat(generalTheorems(constraint, types, scopeType));
+                agreements.push(agreement(constraint, types, scopeType, binders));
             });
             if (!options.constraintsOnly) {
                 metaTheorems(domainSource, nodes, rootId).forEach(function (line) {
@@ -2855,6 +3506,17 @@
                 general.map(function (item) { return item.source; }).join('\n\n') + '\n\n' +
                 general.map(function (item) { return '#print axioms ' + item.name; }).join('\n') +
                 '\n\nend ' + namespace + '\n' : '',
+            // The translation check (Task 2): per rule, whether its generated Lean is proved to say what the rule means
+            // (`covered`, with the theorem's name), or why that is not checked.
+            agreements: agreements.map(function (item) {
+                return {name: item.name, covered: item.covered, theorem: item.theorem || null, reason: item.reason || null};
+            }),
+            agreeModule: agreements.some(function (item) { return item.covered; }) ? 'import WebGMELean.RulesAgree\nimport ' +
+                constraintsImport + '\n\nnamespace ' + namespace + '\n\n' + AGREE_PRELUDE.join('\n') + '\n' +
+                agreements.filter(function (item) { return item.covered; }).map(function (item) { return item.source; }).join('\n') +
+                '\n' + agreements.filter(function (item) { return item.covered; }).map(function (item) {
+                    return '#print axioms ' + leanIdent(item.theorem);
+                }).join('\n') + '\n\nend ' + namespace + '\n' : '',
             // Single-file form kept for artifacts and tests that do not use Lake modules.
             source: libraryImport + domainSource.replace(/\s*$/, '') + '\n\n' +
                 monolithic.join('\n') + '\nend ' + namespace + '\n'
@@ -3572,6 +4234,27 @@
     }
 
     /**
+     * The translation check, per rule (research/translation-check/plan.md, Task 2): 'proved' when Lean accepted
+     * `X_agrees` on its standard axioms, 'failed' when it did not, 'not covered' when the rule uses a form the
+     * check does not cover yet (with the reason).
+     */
+    function agreeResults(program, log) {
+        var lines = String(log || '').split('\n');
+        return (program.agreements || []).map(function (item) {
+            var said;
+            if (!item.covered) {
+                return {constraint: item.name, status: 'not covered', reason: item.reason};
+            }
+            said = lines.filter(function (line) {
+                return line.indexOf('\'' + program.namespace + '.' + item.theorem + '\' ') !== -1;
+            }).join(' ');
+            return said && said.indexOf('sorryAx') === -1 ?
+                {constraint: item.name, status: 'proved', theorem: item.theorem} :
+                {constraint: item.name, status: 'failed', theorem: item.theorem, reason: 'Lean did not accept ' + item.theorem + '.'};
+        });
+    }
+
+    /**
      * Which rules of a set are not valid, and why, when the set could not be checked: tried one by one
      * when the program could not be built, or read from Lean's errors when it did not compile.
      *
@@ -3652,6 +4335,7 @@
         invalidRules: invalidRules,
         constraintSections: constraintSections,
         generalResults: generalResults,
+        agreeResults: agreeResults,
         theoremResults: theoremResults,
         verdictModule: verdictModule,
         noteProofs: noteProofs,

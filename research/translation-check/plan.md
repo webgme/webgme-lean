@@ -161,6 +161,51 @@ A failure then names the construct that failed, and adding a form means adding o
 and the car), plus the Modelica rules of the paper. If many fail, change the design instead of adding
 special cases.
 
+**Done, first wave (2026-12-23).** As planned, with these choices:
+
+- `X_faithful` is per rule, not one `Faithful` for the model: a structure whose fields are exactly the facts
+  the proof uses. Each collection: `SameNodes (childrenOf/descendantsOf raw T n) (typed list ids)`, by
+  members, because the generated `T` lists children by host type, not in the model's order. Each value
+  read: `attrOf raw x a = .str x.a`, `target raw x p = Val.opt (x.p.map ...)`, `hasTarget`, `setPtr`.
+  A fact is quantified only over the variables its collection depends on, so a fact about the scope's
+  `T` is stated once, not once per element of an outer quantifier. The facts are hypotheses, so their
+  wording is not trusted: Task 3 proves them, and only `raw`, `X_rule` and `Holds` are left in the claim.
+- `X_agrees` names no model and is in its own module, `Agree.lean` (checked like `General.lean`, cached
+  on the constraints and the library). `evidence.json` reports `translation` per rule: `proved`,
+  `failed` (a generator error), or `not covered` with the form.
+- The lemmas are in `lean/WebGMELean/RulesAgree.lean` (about 40, one per construct, plus the encodings of
+  each Lean type as a `Val` with the laws that relate `=` and `==` to `Val.same`). The generator's
+  `agreeProof` follows `translateProp` case by case; `ruleData` reads only the parsed rule.
+- `supported`: the generated argument numbers nodes with `_Numbered.number`. `Links.supported_renumber`
+  (in `Rules.lean`) proves that a one-to-one numbering, with a number no node has for "nowhere", keeps
+  support. One-to-one comes from a fact with an inverse, `inv` (a parameter of `X_faithful`; Task 3
+  passes `fun i => (_fco i)._id.key`), so it is linear, not quadratic.
+- **Correction to Task 1.** `Rules.lean` dropped a link whose `dst` is null, unset or outside the checked
+  part. The generator, as documented in docs/lean-encoding.md, keeps it as a link to nowhere, so its
+  source is not supported. `Rules.lean` now reads it the same way (`Links`, with `Option` ends); the
+  same holds for a reference whose target is missing. Worked examples `danglingLink`, `outsideLink`.
+- `unique(c, a)` is now in `Rule`.
+
+Covered: `forall`, `exists`, `where`, `and`, `or`, `not`, `implies`, `true`/`false`, `==`/`!=` on
+string, integer and Boolean attributes, on elements, and between a pointer and an element (both the
+`==` and the by-id forms), pointer-to-pointer `==` (also for pointers that hold ids), `== null`,
+`isSet`, a Boolean attribute alone, `T`, `descendants(T)`, `descendants(T, x)`, `unique`, `supported`
+with and without a reference. Not yet: `one`, sets and `in`, `pointingTo`, `.siblings`, `.children`,
+`.parent`, `count`/`isEmpty`, `<`/`>`, `reachable`/`connected` helpers, reading through a pointer
+(`x->p.a`, `x->p->q`), a decimal compared with an integer, `always`/`never`/`eventually`.
+
+Tests: `test/common/agree.spec.js` (the statechart example: 9 of 16 rules proved, the rest not covered
+with reasons; a GSN-like fixture with `supported` with and without a reference, `unique`, `isSet`,
+`null`, `where`; two planted mistakes, a comparison turned round and links followed backwards, are
+refused), and the tutorial rules through the plugin (`docs.spec.js`: none fails).
+
+**Exit test (2026-12-23), `node scripts/results.js` in the paper repo:** no rule failed. Proved: 20
+rule-file entries, among them `GoalsSupported` (BlueROV2 and the car), all `gsn-ids` and requirement
+rules, all signal-flow rules, all four circuit rules, and three of five rules on the standard library.
+Not covered: the three coverage rules (`one`, `in` on sets), the `always` rules, and `OneDriver` and
+`InputsDriven` on the standard library, whose `dst` may point to several concepts. Verdicts and times
+unchanged. Next forms, by need in the paper: pointers to several concepts, then `one` and sets.
+
 ## Task 3. Prove each generated model (with Task 4)
 
 Write the described nodes (`model.json`) to Lean as a plain table, `raw`, in search trees like

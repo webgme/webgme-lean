@@ -32,6 +32,18 @@ describe('CheckWithLean on the rules in the documentation', function () {
         server.stop(done);
     });
 
+    async function run(rules) {
+        var response = await fetch(server.getUrl() + '/api/plugin/CheckWithLean/run', {
+            method: 'POST',
+            headers: {'Content-Type': 'application/json'},
+            body: JSON.stringify({projectId: guest + '+Signals', branchName: 'master', activeNode: '/682825457',
+                pluginConfig: {scope: 'Compound', text: 'constraintset Docs for Compound\n\n' + rules}})
+        });
+        var result = await response.json();
+        assert.strictEqual(response.status, 200, JSON.stringify(result));
+        return result;
+    }
+
     async function labels(rules) {
         var response = await fetch(server.getUrl() + '/api/plugin/CheckWithLean/run', {
             method: 'POST',
@@ -74,6 +86,22 @@ describe('CheckWithLean on the rules in the documentation', function () {
         Object.keys(found).forEach(function (name) {
             assert.match(found[name], /^(Holds|Broken)/, patterns[name.slice(1)] + ': ' + found[name]);
         });
+    });
+
+    // research/translation-check/plan.md, Task 2: for every rule of the tutorial, the generated Lean is proved to say what the
+    // rule means, or the rule uses a form the check does not cover yet. A proof that fails is a mistake of the generator.
+    it('proves that the generated Lean of each tutorial rule says what the rule means', async function () {
+        var text = fs.readFileSync(path.join(root, 'docs/constraint-tutorial.md'), 'utf8');
+        var rules = text.match(/```constraints\n[\s\S]*?```/g).map(function (block) {
+            return block.replace(/```(constraints)?/g, '').replace(/^constraintset .*$/m, '');
+        }).join('\n');
+        var result = await run(rules);
+        var file = await fetch(server.getUrl() + '/rest/blob/view/' + result.artifacts[0] + '/evidence.json');
+        var translation = (await file.json()).translation;
+        var failed = translation.filter(function (item) { return item.status === 'failed'; });
+        assert.deepStrictEqual(failed, []);
+        assert(translation.filter(function (item) { return item.status === 'proved'; }).length >= 10,
+            JSON.stringify(translation));
     });
 
     it('finds what the README shows', async function () {

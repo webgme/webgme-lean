@@ -1,0 +1,176 @@
+/*eslint-env node, mocha*/
+/**
+ * The translation check (research/translation-check/plan.md, Task 2): for each rule, `X_agrees` proves that the generated
+ * proposition holds exactly when the rule does, in the sense of lean/WebGMELean/Rules.lean, for every model that agrees
+ * with the generated one where the rule reads it (`X_faithful`). Lean must accept it for every rule whose forms are
+ * covered, and refuse it when the generated Lean says something else than the rule.
+ */
+
+var assert = require('assert'),
+    fs = require('fs'),
+    os = require('os'),
+    path = require('path'),
+    spawnSync = require('child_process').spawnSync,
+    leanFix = require('../../src/common/leanFix'),
+    leanCheck = require('../../src/common/leanCheck'),
+    metaLanguage = require('../../src/common/metaLanguage'),
+    theories = require('../../src/common/theories');
+
+var LEAN_DIR = path.join(__dirname, '../../lean');
+var runs = 0;
+
+// The whole program with the agreement theorems, checked by Lean; `change` may plant a mistake in the generated Lean.
+function agree(program, change) {
+    var ns = program.namespace;
+    var body = program.agreeModule.split('namespace ' + ns + '\n\n')[1].replace(new RegExp('\\nend ' + ns + '\\n$'), '');
+    var source = 'import WebGMELean.RulesAgree\n' + program.source.replace(new RegExp('end ' + ns + '\\n$'), '') + '\n' + body +
+        '\nend ' + ns + '\n';
+    var file = path.join(os.tmpdir(), 'webgme-lean-agree-' + process.pid + '-' + (runs++) + '.lean');
+    var run;
+    fs.writeFileSync(file, change ? change(source) : source);
+    run = spawnSync('lake', ['env', 'lean', file], {cwd: LEAN_DIR, encoding: 'utf8'});
+    fs.unlinkSync(file);
+    return leanCheck.agreeResults(program, run.stdout);
+}
+
+function statusOf(results) {
+    var found = {};
+    results.forEach(function (item) {
+        found[item.constraint] = item.status;
+    });
+    return found;
+}
+
+function statechart() {
+    var folder = path.join(__dirname, '../../examples/statechart');
+    var metamodel = JSON.parse(fs.readFileSync(path.join(folder, 'metamodel.json'), 'utf8'));
+    var model = JSON.parse(fs.readFileSync(path.join(folder, 'sample-model.json'), 'utf8'));
+    var dsl = leanFix.generateDomainDSL(metamodel);
+    var types = {};
+    var text = fs.readFileSync(path.join(folder, 'constraints.wgl'), 'utf8');
+    var saved = process.env.WEBGME_LEAN_THEORIES;
+    var given;
+    dsl.typeDefinitions.forEach(function (type) { types[type.name] = type; });
+    process.env.WEBGME_LEAN_THEORIES = path.join(__dirname, '../../theories');
+    given = theories.forText(text, 'StateChart');
+    if (saved === undefined) {
+        delete process.env.WEBGME_LEAN_THEORIES;
+    } else {
+        process.env.WEBGME_LEAN_THEORIES = saved;
+    }
+    return leanCheck.buildProgram({domainSource: leanFix.generateLeanTypes(dsl), scopeType: 'StateChart', rootId: model.root,
+        nodes: model.nodes, text: text, types: types, theories: given});
+}
+
+// A safety argument in small: claims, evidence, links, and references that stand for a claim.
+function concept(pathOf, name, extra) {
+    return Object.assign({
+        path: pathOf, guid: name.toLowerCase() + '-guid', name: name, fullyQualifiedName: name,
+        isAbstract: false, base: pathOf === '/1' ? null : '/1', mixins: [],
+        attributes: {name: {type: 'string', own: pathOf === '/1'}}, pointers: {}, sets: {}, children: null
+    }, extra);
+}
+
+function to(paths) {
+    return {own: true, min: 0, max: 1, targets: paths.map(function (target) {
+        return {path: target, name: null, guid: null, min: 0, max: 1};
+    })};
+}
+
+var RULES = [
+    'constraint Backed [error]\nforall c in descendants(Claim): supported(c, Link, Evidence, Away->to)',
+    'constraint BackedDirectly [error]\nforall c in descendants(Claim): supported(c, Link, Evidence)',
+    'constraint NamesUnique [error]\nunique(descendants(Claim), name)',
+    'constraint Coded [error]\nforall c in Claim: c.code != "" implies c.level >= 0 or c.level == 2',
+    'constraint LinksSet [error]\nforall l in descendants(Link): isSet(l->dst) and l->src != null',
+    'constraint SomeOpen [warning]\nexists l in descendants(Link): l->dst == null',
+    'constraint Leveled [error]\nforall c in descendants(Claim) where c.level == 1: c.code == "L1"'
+];
+
+function argument() {
+    var language = metaLanguage.withKeys({
+        root: {path: '', name: 'ROOT'},
+        concepts: {
+            '/1': concept('/1', 'FCO'),
+            '/c': concept('/c', 'Claim', {attributes: {code: {type: 'string', own: true}, level: {type: 'integer', own: true}}}),
+            '/e': concept('/e', 'Evidence'),
+            '/w': concept('/w', 'Away', {pointers: {to: to(['/c'])}}),
+            '/l': concept('/l', 'Link', {pointers: {src: to(['/c']), dst: to(['/c', '/e', '/w'])}}),
+            '/m': concept('/m', 'Case', {children: {min: null, max: null,
+                targets: ['/c', '/e', '/w', '/l', '/m'].map(function (target) {
+                    return {path: target, name: null, guid: null, min: 0, max: null};
+                })}})
+        }
+    });
+    var dsl = leanFix.generateDomainDSL({name: 'Support', rootType: 'Case', nodes: leanCheck.metamodelNodes(language)});
+    var types = {};
+    function node(id, metaType, pointers, attributes) {
+        return {id: id, name: id.split('/').pop(), metaType: metaType, attributes: attributes || {}, sets: {},
+            pointers: pointers || {}, children: []};
+    }
+    var nodes = [node('/a/c1', 'Claim', {}, {code: 'A', level: 1}), node('/a/c2', 'Claim'), node('/a/e1', 'Evidence'),
+        node('/a/w', 'Away', {to: '/a/c2'}), node('/a/l1', 'Link', {src: '/a/c1', dst: '/a/w'}),
+        node('/a/l2', 'Link', {src: '/a/c2', dst: '/a/e1'}), node('/a/l3', 'Link', {src: '/a/c2', dst: null})];
+    dsl.typeDefinitions.forEach(function (type) { types[type.name] = type; });
+    return leanCheck.buildProgram({
+        domainSource: leanFix.generateLeanTypes(dsl), scopeType: 'Case',
+        text: 'constraintset Support for Case\n' + RULES.join('\n'),
+        types: types, rootId: '/a',
+        nodes: [Object.assign(node('/a', 'Case'), {children: nodes.map(function (item) { return item.id; })})].concat(nodes)
+    });
+}
+
+describe('the translation check (X_agrees)', function () {
+    this.timeout(300000);
+
+    before(function () {
+        var built = spawnSync('lake', ['build', 'WebGMELean.RulesAgree'], {cwd: LEAN_DIR, encoding: 'utf8'});
+        if (built.error) {
+            this.skip();
+        }
+        assert.strictEqual(built.status, 0, built.stdout + built.stderr);
+    });
+
+    it('proves every covered rule of the statechart example, and names why the others are not covered', function () {
+        var program = statechart();
+        assert.strictEqual(program.ok, true, program.error);
+        assert.deepStrictEqual(statusOf(agree(program)), {
+            UniqueStateNames: 'proved', InitialStateExists: 'proved', TransitionHasSource: 'proved', TransitionHasTarget: 'proved',
+            NoSelfLoopOnInitial: 'proved', EndStateNoOutgoing: 'proved', StatesEntered: 'proved', NoDuplicateTransitions: 'proved',
+            StatesEnteredAgain: 'not covered', AllReachable: 'not covered', OneChart: 'not covered', NoDeadEnd: 'not covered',
+            LeadsSomewhere: 'proved', NamesDifferFromSiblings: 'not covered', NoRunStuck: 'not covered',
+            RunsMeetNamedStates: 'not covered'
+        });
+        program.agreements.filter(function (item) { return !item.covered; }).forEach(function (item) {
+            assert.ok(item.reason, item.name);
+        });
+    });
+
+    it('refuses the proof when the generated Lean says something else than the rule', function () {
+        var program = statechart();
+        var found = statusOf(agree(program, function (source) {
+            // EndStateNoOutgoing, turned round: a transition must leave every end state.
+            return source.replace('(((t).src != (some e)) = true)', '(((t).src == (some e)) = true)');
+        }));
+        assert.strictEqual(found.EndStateNoOutgoing, 'failed');
+        assert.strictEqual(found.StatesEntered, 'proved');
+    });
+
+    it('proves supported(...) with and without a reference, unique, isSet, null and where', function () {
+        var program = argument();
+        assert.strictEqual(program.ok, true, program.error);
+        assert.deepStrictEqual(statusOf(agree(program)), {Backed: 'proved', BackedDirectly: 'proved', NamesUnique: 'proved',
+            Coded: 'not covered', LinksSet: 'proved', SomeOpen: 'proved', Leveled: 'proved'});
+    });
+
+    it('refuses supported(...) when the generated argument follows links the wrong way', function () {
+        var program = argument();
+        var found = statusOf(agree(program, function (source) {
+            return source.split('(c._pointers.lookup "src") (c._pointers.lookup "dst")')
+                .join('(c._pointers.lookup "dst") (c._pointers.lookup "src")');
+        }));
+        assert.strictEqual(found.Backed, 'failed');
+        assert.strictEqual(found.BackedDirectly, 'failed');
+        assert.strictEqual(found.NamesUnique, 'proved');
+    });
+});
