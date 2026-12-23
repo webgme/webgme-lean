@@ -284,8 +284,16 @@ than what the rule says. The translation check closes that gap one rule at a tim
   and uses one lemma per construct (`lean/WebGMELean/RulesAgree.lean`). Lean checks it: a translation that says
   something else is refused, and the refusal names the construct.
 
+- `X_parsed : WebGMELean.Parse.ruleOf _ruleText "X" _ruleRuns = some X_rule`: Lean reads the rule from the text of the
+  rule set, `_ruleText`, which is the text as the user wrote it, and gets `X_rule`. `_ruleRuns` is what the language's
+  theory declares about runs. `lean/WebGMELean/Parse.lean` reads as the JavaScript parser does: tokens, `and` before
+  `or` before `implies`, `define` (arguments are read where they were written, so no variable of a body captures one),
+  `connectedStd` as the `exists` it stands for, and `always`/`never`/`eventually` over the declared runs. So the
+  JavaScript parser need not be trusted: a rule it read wrongly is refused here (Task 5).
+
 These are in `Agree.lean`, which names no model, so it is checked again only when the constraints or the library
-change. `evidence.json` holds the outcome per rule under `translation`: `proved`, `failed` (a generator error), or
+change. `evidence.json` holds the outcome per rule under `translation`: `proved` (both `X_agrees` and `X_parsed`), `failed` (a generator error,
+with which of the two Lean refused), or
 `not covered`, with the form that is not covered yet. Covered now: `forall`, `exists`, `one`, `where`, `and`, `or`,
 `not`, `implies`, `==` and `!=` on attributes, elements and pointers (also pointers to several concepts), `null`,
 `isSet`, `x in y[Set]`, `T`, `descendants(T)`, `descendants(T, x)`, `unique`, `supported`, and `always`, `never` and
@@ -305,10 +313,14 @@ statement about the model as WebGME reports it:
   (`lean/WebGMELean/RulesFacts.lean`: lists are compared in order, else sorted; values by `Val.ident`).
 - `X_holds_by_meaning : Holds _rawMeta _raw ... X_rule`, from `X_agrees`, `X_faithful_raw` and the verdict `X_holds`; for a
   broken rule, `X_broken_by_meaning : ¬ Holds ...` from `X_broken`.
+- `X_holds_from_text : ∀ r, Parse.ruleOf _ruleText "X" _ruleRuns = some r → Holds _rawMeta _raw ... r` (or `¬ Holds` for a
+  broken rule), from `X_parsed`. Its statement names only the text of the rule set, the raw model and `Rules.lean`: it is
+  the verdict about the rule as written, in the model as WebGME reports it.
 
 These are in `Meaning.lean`, which imports the checked model: `Check.lean` when it had no errors, else `Verdict.lean`,
 where every verdict is a theorem (the plugin keeps the one it checked as a module, with `lean -o`). `evidence.json`
-holds the outcome per rule under `meaning`: `proved`, with the theorem; `failed`, naming the facts Lean did not accept
+holds the outcome per rule under `meaning`: `proved`, with the theorem (`X_holds_from_text` when Lean read the rule from
+the text, `fromText: true`); `failed`, naming the facts Lean did not accept
 (the raw model and the generated one differ there, which is a generator error); `not covered`; or `not checked`, when
 there was no verdict theorem to start from. A rule about continuous runs rests on its theory, whose equations are the
 expert's and stay trusted; what the theory can read is checked instead: `X_reads` states that for the scope and each
@@ -324,8 +336,9 @@ node's concept, attributes, pointers, sets or children, no verdict is given and 
 differences. `evidence.json` records `reading` (nodes compared, seconds); null when the option is off. Exporting a
 large project takes time (about 30 s for the self-driving car project), hence the option.
 
-What is still trusted: WebGME's export and storage format, as the second reader reads it (a test, not a proof), the
-rule parser (Task 5), `Rules.lean` and `Runs.lean` as the definition of what a rule means, and for continuous runs the
+What is still trusted: WebGME's export and storage format, as the second reader reads it (a test, not a proof), that
+`_ruleText` is the text the user stored (the plugin writes it from the rule set it checks), `Parse.lean` as the reading
+of the rule language's syntax, `Rules.lean` and `Runs.lean` as the definition of what a rule means, and for continuous runs the
 theory's equations. Decimal attributes are compared exactly: a `Float` is a value with decidable equality in Lean's
 logic, so the kernel decides such facts.
 

@@ -23,7 +23,7 @@ var runs = 0;
 function agree(program, change) {
     var ns = program.namespace;
     var body = program.agreeModule.split('namespace ' + ns + '\n\n')[1].replace(new RegExp('\\nend ' + ns + '\\n$'), '');
-    var source = 'import WebGMELean.RulesAgree\n' + program.source.replace(new RegExp('end ' + ns + '\\n$'), '') + '\n' + body +
+    var source = 'import WebGMELean.RulesAgree\nimport WebGMELean.Parse\n' + program.source.replace(new RegExp('end ' + ns + '\\n$'), '') + '\n' + body +
         '\nend ' + ns + '\n';
     var file = path.join(os.tmpdir(), 'webgme-lean-agree-' + process.pid + '-' + (runs++) + '.lean');
     var run;
@@ -44,7 +44,7 @@ function meaning(program, verdicts, change) {
     var broken = Object.keys(verdicts).filter(function (name) { return verdicts[name] === 'broken'; }).map(function (name) {
         return 'theorem ' + name + '_broken : ¬ ' + name + ' checkedModel := by decide +kernel';
     }).join('\n');
-    var before = 'import WebGMELean.RulesFacts\n' + program.source.replace(new RegExp('end ' + ns + '\n$'), '') + '\n' + broken +
+    var before = 'import WebGMELean.RulesFacts\nimport WebGMELean.Parse\n' + program.source.replace(new RegExp('end ' + ns + '\n$'), '') + '\n' + broken +
         '\n';
     var source = before + (change ? change(body) : body) + '\nend ' + ns + '\n';
     var shift = before.split('\n').length - head.split('\n').length;
@@ -303,6 +303,23 @@ describe('the translation check (X_agrees)', function () {
         assert.strictEqual(found.StatesEntered, 'proved');
     });
 
+    it('reads each covered rule from the text of the rule set in Lean, and refuses when that reading differs', function () {
+        var program = statechart();
+        var results = agree(program);
+        results.filter(function (item) { return item.status === 'proved'; }).forEach(function (item) {
+            assert.strictEqual(item.parsed, item.constraint + '_parsed');
+        });
+        var found = agree(program, function (source) {
+            // The text says what the JavaScript parser did not read: an end state must have a transition out of it.
+            var at = source.indexOf('def _ruleText');
+            var end = source.indexOf('\n\n', at);
+            return source.slice(0, at) + source.slice(at, end).replace('t->src != e', 't->src == e') + source.slice(end);
+        }).filter(function (item) { return item.constraint === 'EndStateNoOutgoing' || item.constraint === 'StatesEntered'; });
+        assert.strictEqual(found[0].status, 'failed');
+        assert.ok(/reads another rule from the text/.test(found[0].reason), found[0].reason);
+        assert.strictEqual(found[1].status, 'proved');
+    });
+
     it('proves supported(...) with and without a reference, unique, isSet, null and where', function () {
         var program = argument();
         assert.strictEqual(program.ok, true, program.error);
@@ -367,9 +384,15 @@ describe('verdicts derived from what the rules mean (X_holds_by_meaning)', funct
 
     it('derives every covered verdict of the statechart example from the model as WebGME reports it', function () {
         var program = statechart();
-        var found = statusOf(meaning(program, holding(program)));
+        var results = meaning(program, holding(program));
+        var found = statusOf(results);
         program.agreements.forEach(function (item) {
             assert.strictEqual(found[item.name], item.covered ? 'proved' : 'not covered', item.name);
+        });
+        // About the rule that Lean reads from the text.
+        results.filter(function (item) { return item.status === 'proved'; }).forEach(function (item) {
+            assert.strictEqual(item.theorem, item.constraint + '_holds_from_text');
+            assert.strictEqual(item.fromText, true);
         });
     });
 

@@ -314,10 +314,30 @@ about decimal attributes are proved. Tests: `runs.spec.js` (every setting end to
 setting, translation and meaning, a swapped step and a changed raw step refused), `always.spec.js` (inputs proved, a
 changed raw value refused), worked examples in `RulesExamples.lean`.
 
-## Task 5. Parse the rule text in Lean (later)
+## Task 5. Parse the rule text in Lean
 
 A parser in Lean, with `parse "<rule text>" = some X_rule` proved per rule. The JavaScript parser is
 then no longer trusted.
+
+**Done (2026-12-23).** `lean/WebGMELean/Parse.lean` (about 560 lines, Lean core only): tokens as
+`constraintCheck.js` reads them (`//` comments, `«»` names, `\` in strings, numbers with points),
+recursive descent with the same precedence and the same contextual words (`one`, `uses`, `always`,
+`never`, `eventually` stay names elsewhere), and the reading into `Rules.Rule` that `ruleData` does,
+including what happens before it: `define` expansion, `connectedStd` as an `exists`, and runs. Variables
+are levels, turned into positions where they are read, and an argument of a define is kept with the
+names where it was written, so expansion needs no renaming and cannot capture. Every function takes
+fuel, so the kernel computes it (`decide +kernel`); a define that uses itself runs out and gives `none`.
+Rule data types derive `DecidableEq`. The generator writes `_ruleText` (the rule set verbatim) and
+`_ruleRuns` once, `X_parsed` per covered rule in `Agree.lean`, and `X_holds_from_text` /
+`X_broken_from_text` in the meaning step, whose statement names only the text, the raw model and
+`Rules.lean`. Translation is `proved` only with both `X_agrees` and `X_parsed`. Tests:
+`test/common/lean/ParseExamples.lean` (14 examples, among them capture, contextual words, `2.0` as a
+whole number, escapes, and rule sets that must not be read), `agree.spec.js` (every covered rule of the
+fixtures read from its text; a text changed after the JavaScript parser read it is refused, naming
+`X_parsed`; verdicts derived as `X_holds_from_text`).
+
+Still trusted: that `_ruleText` is the stored text, and `Parse.lean` as the reading of the syntax
+(small and readable beside the grammar figure).
 
 ## Language models
 

@@ -3536,6 +3536,10 @@
                     ' := by',
                 '  unfold ' + name + ' ' + leanIdent(constraint.name + '_rule'),
                 '  exact ' + proof,
+                '',
+                '/-- Read from the text of the rule set by `WebGMELean.Parse`, the rule is ' + name + '_rule. -/',
+                'theorem ' + leanIdent(constraint.name + '_parsed') + ' : WebGMELean.Parse.ruleOf _ruleText ' + leanString(constraint.name) +
+                    ' _ruleRuns = some ' + leanIdent(constraint.name + '_rule') + ' := by decide +kernel',
                 ''
             ]).join('\n')
         };
@@ -3778,8 +3782,11 @@
         if (!items.length && !reads.length) {
             return null;
         }
-        lines = ['import WebGMELean.RulesFacts', 'import ' + importName, '', 'namespace ' + program.namespace, '',
+        lines = ['import WebGMELean.RulesFacts', 'import WebGMELean.Parse', 'import ' + importName, '', 'namespace ' + program.namespace, '',
             'set_option maxRecDepth 100000', 'set_option maxHeartbeats 0', ''].concat(AGREE_PRELUDE);
+        if (items.length) {
+            lines = lines.concat(program.meaning.text.split('\n'));
+        }
         items.forEach(function (item) {
             lines = lines.concat(item.source.split('\n'));
         });
@@ -3816,17 +3823,24 @@
                 lines.push('  ' + factProof(check, depth, inverse) + (i + 1 < item.checks.length ? ',' : ''));
             });
             lines.push('⟩', '');
+            var byMeaning = leanIdent(item.name + (verdicts[item.name] === 'holds' ? '_holds_by_meaning' : '_broken_by_meaning'));
+            var fromText = leanIdent(item.name + (verdicts[item.name] === 'holds' ? '_holds_from_text' : '_broken_from_text'));
+            var heldBy = RULES + 'Holds _rawMeta _raw ' + depth + ' [checkedModel._id.key] _r';
             if (verdicts[item.name] === 'holds') {
-                lines.push('theorem ' + leanIdent(item.name + '_holds_by_meaning') + ' : ' + holds + ' :=');
+                lines.push('theorem ' + byMeaning + ' : ' + holds + ' :=');
                 lines.push('  (' + agrees + ' ' + args + ' ' + leanIdent(item.name + '_faithful_raw') + ').mp ' +
                     leanIdent(item.name + '_holds'));
-                lines.push('#print axioms ' + leanIdent(item.name + '_holds_by_meaning'));
             } else {
-                lines.push('theorem ' + leanIdent(item.name + '_broken_by_meaning') + ' : ¬ ' + holds + ' :=');
+                lines.push('theorem ' + byMeaning + ' : ¬ ' + holds + ' :=');
                 lines.push('  fun _h => ' + leanIdent(item.name + '_broken') + ' ((' + agrees + ' ' + args + ' ' +
                     leanIdent(item.name + '_faithful_raw') + ').mpr _h)');
-                lines.push('#print axioms ' + leanIdent(item.name + '_broken_by_meaning'));
             }
+            lines.push('#print axioms ' + byMeaning, '');
+            // The same about the rule that Lean reads from the text: the JavaScript parser is not needed for this.
+            lines.push('theorem ' + fromText + ' : ∀ _r, WebGMELean.Parse.ruleOf _ruleText ' + leanString(item.name) + ' _ruleRuns = some _r → ' +
+                (verdicts[item.name] === 'holds' ? '' : '¬ ') + heldBy + ' :=');
+            lines.push('  fun _r _h => Option.some.inj (' + leanIdent(item.name + '_parsed') + '.symm.trans _h) ▸ ' + byMeaning);
+            lines.push('#print axioms ' + fromText);
             lines.push('');
         });
         lines.push('end ' + program.namespace, '');
@@ -3876,7 +3890,11 @@
             theorem = item.name + (verdicts[item.name] === 'holds' ? '_holds_by_meaning' : '_broken_by_meaning');
             said = axiomsOf(log, theorem);
             if (said && !said.length) {
-                return {constraint: item.name, status: 'proved', theorem: theorem};
+                var fromText = item.name + (verdicts[item.name] === 'holds' ? '_holds_from_text' : '_broken_from_text');
+                var read = axiomsOf(log, fromText);
+                return read && !read.length ? {constraint: item.name, status: 'proved', theorem: fromText, fromText: true} :
+                    {constraint: item.name, status: 'proved', theorem: theorem, fromText: false,
+                        reason: 'Lean did not read this rule from the text of the rule set (' + item.name + '_parsed).'};
             }
             failed = module.facts.filter(function (fact) {
                 return fact.constraint === item.name && failedLines[fact.line];
@@ -3885,6 +3903,16 @@
                 'Lean did not accept ' + failed.join(', ') + ' of ' + item.name + '_faithful about the raw model.' :
                 'Lean did not accept ' + theorem + '.'};
         });
+    }
+
+    /*
+     * Task 5: the text of the rule set, as the user wrote it, and the runs its theory declares (the name of the state and which
+     * runs count), for `WebGMELean.Parse.ruleOf`.
+     */
+    function textHeader(text, runs) {
+        return ['/-- The rule set as written. -/', 'def _ruleText : String :=', '  ' + leanString(text), '',
+            '/-- The runs that the theory of the language declares: the name of the state, and which runs count. -/',
+            'def _ruleRuns : Option (String × ' + RULES + 'RunsDecl) := ' + runs, ''];
     }
 
     // `_NodeId` is a structure around its number: equal ids have equal numbers, and `==` compares the numbers.
@@ -3933,6 +3961,7 @@
         var reads = [];
         var always = [];
         var agreements = [];
+        var ruleRuns = 'none';
 
         if (!scopeType || !types[scopeType]) {
             return fail('Lean has no structure for ' + (scopeType || 'the model') + '.');
@@ -3956,6 +3985,9 @@
                 reads = reads.concat((theory.reads || []).filter(function (name) { return reads.indexOf(name) === -1; }));
             });
             parsed.constraints = applyRuns(parsed.constraints, theories, types);
+            ruleRuns = theories.filter(function (theory) { return theory.runs && theory.runs.start; }).map(function (theory) {
+                return '(some (' + leanString(stateOf(theory.runs).name) + ', ' + declLean(runsDecl(theory.runs, types)) + '))';
+            })[0] || 'none';
             if (options.constraintsOnly) {
                 nodes = readableNodes(nodes, rootId, parsed.constraints, types, reads);
                 modelBody.push('-- Only the nodes that the constraints can read. META rules are not checked here.');
@@ -4135,6 +4167,7 @@
             meaning: agreements.some(function (item) { return item.covered || item.reads; }) ? {
                 raw: emitRaw(nodes, types),
                 depth: descendantsUsed && descendantsUsed.length ? '_depth' : '0',
+                text: textHeader(text, ruleRuns).join('\n'),
                 rules: agreements.filter(function (item) { return item.covered; }).map(function (item) {
                     return {name: item.name, source: item.source, checks: item.checks, inv: item.inv};
                 }),
@@ -4142,11 +4175,12 @@
                     return {name: item.name, theorem: item.reads.theorem, source: item.reads.source, checks: item.reads.checks};
                 })
             } : null,
-            agreeModule: agreements.some(function (item) { return item.covered; }) ? 'import WebGMELean.RulesAgree\nimport ' +
-                constraintsImport + '\n\nnamespace ' + namespace + '\n\n' + AGREE_PRELUDE.join('\n') + '\n' +
+            agreeModule: agreements.some(function (item) { return item.covered; }) ? 'import WebGMELean.RulesAgree\nimport WebGMELean.Parse\n' +
+                'import ' + constraintsImport + '\n\nnamespace ' + namespace + '\n\n' + AGREE_PRELUDE.join('\n') + '\n' +
+                textHeader(text, ruleRuns).join('\n') + '\n' +
                 agreements.filter(function (item) { return item.covered; }).map(function (item) { return item.source; }).join('\n') +
                 '\n' + agreements.filter(function (item) { return item.covered; }).map(function (item) {
-                    return '#print axioms ' + leanIdent(item.theorem);
+                    return '#print axioms ' + leanIdent(item.theorem) + '\n#print axioms ' + leanIdent(item.name + '_parsed');
                 }).join('\n') + '\n\nend ' + namespace + '\n' : '',
             // Single-file form kept for artifacts and tests that do not use Lake modules.
             source: libraryImport + domainSource.replace(/\s*$/, '') + '\n\n' +
@@ -4877,9 +4911,15 @@
             }
             // Lean breaks a long list of axioms over several lines.
             extra = axiomsOf(log, item.theorem);
+            if (!extra || extra.length) {
+                return {constraint: item.name, status: 'failed', theorem: item.theorem, reason: 'Lean did not accept ' + item.theorem + '.'};
+            }
+            // Task 5: Lean reads the same rule from the text.
+            extra = axiomsOf(log, item.name + '_parsed');
             return extra && !extra.length ?
-                {constraint: item.name, status: 'proved', theorem: item.theorem} :
-                {constraint: item.name, status: 'failed', theorem: item.theorem, reason: 'Lean did not accept ' + item.theorem + '.'};
+                {constraint: item.name, status: 'proved', theorem: item.theorem, parsed: item.name + '_parsed'} :
+                {constraint: item.name, status: 'failed', theorem: item.theorem, reason: 'Lean reads another rule from the text than ' +
+                    item.name + '_rule (' + item.name + '_parsed).'};
         });
     }
 

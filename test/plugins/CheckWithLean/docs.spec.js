@@ -111,8 +111,12 @@ describe('CheckWithLean on the rules in the documentation', function () {
         }), translation.filter(function (item) { return item.status === 'proved'; }).map(function (item) {
             return item.constraint;
         }), JSON.stringify(evidence.meaning));
-        assert(evidence.meaning.some(function (item) { return /_holds_by_meaning$/.test(item.theorem || ''); }));
-        assert(evidence.meaning.some(function (item) { return /_broken_by_meaning$/.test(item.theorem || ''); }));
+        assert(evidence.meaning.some(function (item) { return /_holds_from_text$/.test(item.theorem || ''); }));
+        assert(evidence.meaning.some(function (item) { return /_broken_from_text$/.test(item.theorem || ''); }));
+        // Task 5: each about the rule that Lean read from the text of the rule set.
+        evidence.meaning.filter(function (item) { return item.status === 'proved'; }).forEach(function (item) {
+            assert.strictEqual(item.fromText, true, JSON.stringify(item));
+        });
     });
 
     // research/translation-check/plan.md, Task 4: the model is read a second time, from WebGME's export without its core, and

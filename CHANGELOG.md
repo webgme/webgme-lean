@@ -25,6 +25,9 @@ First release, to become 0.1.0.
 - The translation check and the verdicts from the meaning cover `always`, `never` and `eventually` over discrete runs, with every
   setting (`Rule.always`, `Rule.eventually` in `WebGMELean.Rules`). For continuous runs, what the theory reads of the model is
   checked against WebGME for each model (`X_reads`, outcome `inputs proved`); the theory's equations stay trusted.
+- Lean reads each rule from the text of the rule set (`lean/WebGMELean/Parse.lean`) and proves it is the rule that was checked
+  (`X_parsed`); verdicts are stated about the rule as written (`X_holds_from_text`). The JavaScript parser is no longer trusted
+  for rules the translation check covers.
 - Facts about decimal attributes are proved too: `Val.ident` compares `Float`s exactly.
 - Option "Read the model twice" (`compareReading`): the model is also read from WebGME's export by a second reader that
   does not use WebGME's core (`src/common/rawProject.js`); no verdict if the readings differ. `evidence.json` records

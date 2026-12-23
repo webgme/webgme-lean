@@ -34,11 +34,13 @@ inductive Progress
   | events
   | forced
   | steps (n : Nat)
+  deriving DecidableEq
 
 inductive Loops
   | kept
   | fair
   | dropped
+  deriving DecidableEq
 
 variable (g : Graph)
 

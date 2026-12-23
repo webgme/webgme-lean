@@ -75,7 +75,7 @@ inductive Val
   | node (n : Nat)
   | nodes (l : List Nat)
   | strs (l : List String)
-  deriving Repr
+  deriving DecidableEq, Repr
 
 /-- A model answers every question. Any other model, so any edit, is another such function. -/
 abbrev Model := Query → Val
@@ -302,6 +302,7 @@ structure RunsDecl where
   forced : Option (String × Val)
   progress : Runs.Progress
   loops : Runs.Loops
+  deriving DecidableEq
 
 /-- Variables are numbered from the innermost quantifier out (de Bruijn); the scope is the last. -/
 inductive Term
@@ -309,12 +310,14 @@ inductive Term
   | lit (v : Val)
   | attr (t : Term) (a : String)
   | ptr (t : Term) (p : String)
+  deriving DecidableEq
 
 inductive Coll
   /-- `T`, when `t` is the scope: the children of `t` that are elements of `T`. -/
   | children (concept : String) (t : Term)
   /-- `descendants(T)`, or `descendants(T, t)`. -/
   | descendants (concept : String) (t : Term)
+  deriving DecidableEq
 
 inductive Rule
   | lit (b : Bool)
@@ -346,6 +349,7 @@ inductive Rule
   | always (d : RunsDecl) (scope : Term) (b : Rule)
   /-- `eventually b` over the runs `d` of the elements below `scope`; `b` reads the state as variable 0. -/
   | eventually (d : RunsDecl) (scope : Term) (b : Rule)
+  deriving DecidableEq
 
 def evalT (env : List Nat) : Term → Val
   | .var i => match env[i]? with
