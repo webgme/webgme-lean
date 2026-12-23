@@ -45,6 +45,14 @@
       "readOnly": false
     },
     {
+      "name": "compareReading",
+      "displayName": "Read the model twice",
+      "description": "Read the model a second time, from the project as WebGME exports it and without WebGME's core, and give no verdict if the two readings differ. Takes extra time on large projects.",
+      "value": false,
+      "valueType": "boolean",
+      "readOnly": false
+    },
+    {
       "name": "generateOnly",
       "displayName": "Generate only",
       "description": "Report the hash of the generated Lean input without running Lean. The evidence store uses it to find an earlier result for the same input.",

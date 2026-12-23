@@ -32,24 +32,24 @@ describe('CheckWithLean on the rules in the documentation', function () {
         server.stop(done);
     });
 
-    async function run(rules) {
+    async function run(rules, options) {
         var response = await fetch(server.getUrl() + '/api/plugin/CheckWithLean/run', {
             method: 'POST',
             headers: {'Content-Type': 'application/json'},
             body: JSON.stringify({projectId: guest + '+Signals', branchName: 'master', activeNode: '/682825457',
-                pluginConfig: {scope: 'Compound', text: 'constraintset Docs for Compound\n\n' + rules}})
+                pluginConfig: Object.assign({scope: 'Compound', text: 'constraintset Docs for Compound\n\n' + rules}, options)})
         });
         var result = await response.json();
         assert.strictEqual(response.status, 200, JSON.stringify(result));
         return result;
     }
 
-    async function labels(rules) {
+    async function labels(rules, options) {
         var response = await fetch(server.getUrl() + '/api/plugin/CheckWithLean/run', {
             method: 'POST',
             headers: {'Content-Type': 'application/json'},
             body: JSON.stringify({projectId: guest + '+Signals', branchName: 'master', activeNode: '/682825457',
-                pluginConfig: {scope: 'Compound', text: 'constraintset Docs for Compound\n\n' + rules}})
+                pluginConfig: Object.assign({scope: 'Compound', text: 'constraintset Docs for Compound\n\n' + rules}, options)})
         });
         var result = await response.json();
         var found = {};
@@ -113,6 +113,30 @@ describe('CheckWithLean on the rules in the documentation', function () {
         }), JSON.stringify(evidence.meaning));
         assert(evidence.meaning.some(function (item) { return /_holds_by_meaning$/.test(item.theorem || ''); }));
         assert(evidence.meaning.some(function (item) { return /_broken_by_meaning$/.test(item.theorem || ''); }));
+    });
+
+    // research/translation-check/plan.md, Task 4: the model is read a second time, from WebGME's export without its core, and
+    // found the same; and giving Lean only the nodes the rules read ("Constraints only") changes no verdict.
+    it('reads the model twice and finds the same, and Constraints only changes no verdict', async function () {
+        var text = fs.readFileSync(path.join(root, 'docs/constraint-tutorial.md'), 'utf8');
+        var rules = text.match(/```constraints\n[\s\S]*?```/g).map(function (block) {
+            return block.replace(/```(constraints)?/g, '').replace(/^constraintset .*$/m, '');
+        }).join('\n');
+        var result = await run(rules, {compareReading: true, byMeaning: false});
+        var evidence = await (await fetch(server.getUrl() + '/rest/blob/view/' + result.artifacts[0] + '/evidence.json')).json();
+        assert(evidence.reading && evidence.reading.nodes > 50, JSON.stringify(evidence.reading));
+        // Constraints only refuses rules that need the whole model (`.children`, `.siblings`, ...): compare the others.
+        var refused = await labels(rules, {constraintsOnly: true, byMeaning: false});
+        var kept = rules.split(/^(?=constraint |define )/m).filter(function (chunk) {
+            var name = (/^constraint (\w+)/.exec(chunk) || [])[1];
+            return !name || !/^Not a valid rule/.test(refused[name]);
+        }).join('');
+        var part = await labels(kept, {constraintsOnly: true, byMeaning: false});
+        assert(Object.keys(part).length > 15, JSON.stringify(part));
+        Object.keys(part).forEach(function (name) {
+            assert.match(part[name], /^(Holds|Broken)/, name + ': ' + part[name]);
+        });
+        assert.deepStrictEqual(part, await labels(kept, {constraintsOnly: false, byMeaning: false}));
     });
 
     it('finds what the README shows', async function () {

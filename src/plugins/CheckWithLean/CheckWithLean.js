@@ -18,6 +18,8 @@ define([
     'webgme-lean/leanRun',
     'webgme-lean/verdicts',
     'webgme-lean/theories',
+    'webgme-lean/rawProject',
+    'common/storage/util',
     'fs',
     'path'
 ], function (
@@ -30,6 +32,8 @@ define([
     leanRun,
     verdicts,
     theories,
+    rawProject,
+    storageUtils,
     fs,
     path
 ) {
@@ -871,6 +875,9 @@ define([
                     translation: lean.translation || [],
                     // Per rule: is its verdict derived from what the rule means, in the model as WebGME reports it?
                     meaning: lean.meaning || [],
+                    // The model read a second time from WebGME's export, without its core, and found the same; null when
+                    // not asked for (option compareReading).
+                    reading: reading,
                     meaningSeconds: lean.meaningAt ? (lean.meaningAt - lean.provedAt) / 1000 : 0,
                     startedAt: startedAt.toISOString(),
                     seconds: (lean.checkedAt - startedAt.getTime()) / 1000,
@@ -880,23 +887,50 @@ define([
                 };
             }
 
-            withLock(leanDir, function () {
-                startedAt = new Date();
-                return runIncrementalCheck(program, leanDir).then(function (lean) {
-                    // Without built constraints there is nothing to state the theorems about.
-                    return (lean.modelChecked ? runGeneral(program, leanDir) : Promise.resolve([])).then(function (general) {
-                        lean.general = general;
-                        return lean.modelChecked ? runAgree(program, leanDir) : [];
-                    }).then(function (translation) {
-                        Object.assign(lean, {translation: translation, results: theoremsOf(lean), checkedAt: Date.now()});
-                        return runVerdict(program, lean.results, outputOf(lean), leanDir);
-                    }).then(function (verdict) {
-                        Object.assign(lean, {verdict: verdict, provedAt: Date.now()});
-                        return lean.modelChecked ? runMeaning(program, lean.results, verdict, leanDir) : {results: [], source: ''};
-                    }).then(function (meaning) {
-                        meaningSource = meaning.source;
-                        meaningLog = meaning.log || '';
-                        return Object.assign(lean, {meaning: meaning.results, meaningAt: Date.now()});
+            /*
+             * Task 4 of research/translation-check/plan.md: read the model a second time, from the project as WebGME
+             * exports it and without WebGME's core, which built `model.json`. If the two readings differ, no verdict is
+             * given: the check would be about a model that is not the one in WebGME.
+             */
+            var reading = null;
+            function compareReading() {
+                var began = Date.now();
+                if (!config.compareReading) {
+                    return Promise.resolve(null);
+                }
+                return storageUtils.getProjectJson(self.project, {commitHash: self.commitHash}).then(function (exported) {
+                    var exportedAt = Date.now();
+                    var differences = rawProject.compare(described, rawProject.read(exported).describe(rootPath, keys), 20);
+                    if (differences.length) {
+                        throw new Error('The model was read twice, by WebGME and from its export, and the readings differ, ' +
+                            'so no verdict is given. This is an error of webgme-lean or of WebGME; please report it. ' +
+                            'First differences (model.json / export):\n' + differences.join('\n'));
+                    }
+                    return {nodes: described.length, exportSeconds: (exportedAt - began) / 1000,
+                        seconds: (Date.now() - began) / 1000};
+                });
+            }
+
+            compareReading().then(function (compared) {
+                reading = compared;
+                return withLock(leanDir, function () {
+                    startedAt = new Date();
+                    return runIncrementalCheck(program, leanDir).then(function (lean) {
+                        // Without built constraints there is nothing to state the theorems about.
+                        return (lean.modelChecked ? runGeneral(program, leanDir) : Promise.resolve([])).then(function (general) {
+                            lean.general = general;
+                            return lean.modelChecked ? runAgree(program, leanDir) : [];
+                        }).then(function (translation) {
+                            Object.assign(lean, {translation: translation, results: theoremsOf(lean), checkedAt: Date.now()});
+                            return runVerdict(program, lean.results, outputOf(lean), leanDir);
+                        }).then(function (verdict) {
+                            Object.assign(lean, {verdict: verdict, provedAt: Date.now()});
+                            return lean.modelChecked ? runMeaning(program, lean.results, verdict, leanDir) : {results: [], source: ''};
+                        }).then(function (meaning) {
+                            meaningSource = meaning.source;
+                            meaningLog = meaning.log || '';
+                            return Object.assign(lean, {meaning: meaning.results, meaningAt: Date.now()});
+                        });
                     });
                 });
             }).then(function (lean) {

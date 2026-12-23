@@ -310,9 +310,17 @@ holds the outcome per rule under `meaning`: `proved`, with the theorem; `failed`
 there was no verdict theorem to start from. The verdict itself does not depend on this step, and the option
 "Derive verdicts from the rules' meaning" (`byMeaning`) turns it off.
 
-What is still trusted: that `model.json` is what WebGME holds (the reading of WebGME, Task 4), the rule parser
-(Task 5), and `Rules.lean` as the definition of what a rule means. A fact about a decimal attribute is not proved,
-since Lean cannot decide equality of floating-point numbers; such a rule reports `failed`.
+With the option "Read the model twice" (`compareReading`, off by default), the plugin also reads the model from the
+project as WebGME exports it (`storageUtils.getProjectJson`), with a second reader that does not use WebGME's core
+(`src/common/rawProject.js`, Task 4): it follows the stored objects, relations kept at ancestors, inheritance from
+bases (including relations inside an instance), and sets, as WebGME stores them. If the two readings differ in any
+node's concept, attributes, pointers, sets or children, no verdict is given and the error names the first
+differences. `evidence.json` records `reading` (nodes compared, seconds); null when the option is off. Exporting a
+large project takes time (about 30 s for the self-driving car project), hence the option.
+
+What is still trusted: WebGME's export and storage format, as the second reader reads it (a test, not a proof), the
+rule parser (Task 5), and `Rules.lean` as the definition of what a rule means. A fact about a decimal attribute is
+not proved, since Lean cannot decide equality of floating-point numbers; such a rule reports `failed`.
 
 ## Checking constraints only
 
@@ -323,7 +331,9 @@ BlueROV modeling view, 112 of 3,681 nodes. It also means that an edit elsewhere 
 unchanged, so an earlier result is reused.
 
 What is left out is chosen by the generator, and Lean does not check that choice. It is part of what is
-trusted, like the node values themselves. Rules that read `.children` are refused in this mode.
+trusted, like the node values themselves. Rules that read `.children` are refused in this mode. The tests
+check the choice by verdicts: the tutorial rules (`test/plugins/CheckWithLean/docs.spec.js`), and in the paper's
+case studies the models small enough to check whole, give the same verdicts with and without it.
 
 ## What a result says
 

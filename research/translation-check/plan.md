@@ -274,6 +274,25 @@ verdicts.
 projects. Run the comparison in the test suite and for the evidence store; on interactive checks make
 it an option.
 
+**Done (2026-12-23).** `src/common/rawProject.js` reads the export (`storageUtils.getProjectJson`, the
+`project.json` of a `.webgmex`) without WebGME's core: data objects by hash, relations kept at
+ancestors (and their shards), inheritance from `base` (inherited children, attributes, pointer names,
+relations inside an instance translated to the instance, as `coretype` does), sets (`_sets`, members by
+`member`; `_mixins` is not a set), `_nullptr` as null, META nodes from the root's `MetaAspectSet`. It
+describes nodes as `model.json` does; `compare` lists differences (children and members as sets).
+Plugin option `compareReading` (off by default): no verdict when the readings differ; evidence
+`reading`. Checked against WebGME's core on every seed of the paper (StateChart, SignalFlow,
+ActivePanels, BlueROV2, the Modelica library, the standard examples, the car, pipeline, keras,
+DeepForge, ROSMOD, SEAM): the same everywhere, after leaving out `_mixins`. Tests
+(`test/plugins/rawProject.spec.js`): a project with an instance whose inner pointer must lead inside
+it, null pointers, sets and an instance of an instance reads the same; a changed attribute, a
+redirected pointer and a dropped node in the export are each found. Constraints only: the tutorial
+rules it accepts give the same verdicts with and without it (`docs.spec.js`); `results.js` in the
+paper repo runs the second reading on every model and checks whole the models of up to 5,000
+elements that it checks with Constraints only. Cost: export 10 s on BlueROV2, 28 s on the car
+project (all of it is exported, though 218 nodes are compared); the second reading itself is under
+0.2 s.
+
 ## Task 5. Parse the rule text in Lean (later)
 
 A parser in Lean, with `parse "<rule text>" = some X_rule` proved per rule. The JavaScript parser is
