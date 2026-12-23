@@ -3,6 +3,7 @@
  * WebGME client and plugins can load it without a TypeScript step:
  *
  *   npm run bundle
+ *   npm run bundle -- --check    only compares; fails if a committed bundle is out of date (npm test runs this)
  *
  * The wrapper works under RequireJS (`webgme-lean/leanFix`) and Node (`require('./leanFix')`).
  */
@@ -13,6 +14,21 @@ var fs = require('fs');
 var esbuild = require('esbuild');
 
 var root = path.join(__dirname, '..');
+var check = process.argv.indexOf('--check') !== -1;
+var stale = [];
+
+// Writes a bundle, or with --check notes it when the file on disk differs.
+function emit(file, text) {
+    var name = path.relative(root, file);
+    if (check) {
+        if (!fs.existsSync(file) || fs.readFileSync(file, 'utf8') !== text) {
+            stale.push(name);
+        }
+        return;
+    }
+    fs.writeFileSync(file, text);
+    console.log('wrote ' + name);
+}
 var out = path.join(root, 'src/common/leanFix.js');
 
 var built = esbuild.buildSync({
@@ -36,16 +52,20 @@ var text = '(function (root, factory) {\n' +
     '\nreturn WebGMELeanFix;\n' +
     '}));\n';
 
-fs.writeFileSync(out, text);
-console.log('wrote ' + path.relative(root, out));
+emit(out, text);
 
 // The server side of Describe and Explain.
 var nl = path.join(root, 'src/routers/leanllm/nl-bundle.js');
-esbuild.buildSync({
+emit(nl, esbuild.buildSync({
     entryPoints: [path.join(root, 'src/routers/leanllm/nl-entry.ts')],
     bundle: true,
     platform: 'node',
     format: 'cjs',
-    outfile: nl
-});
-console.log('wrote ' + path.relative(root, nl));
+    outfile: nl,
+    write: false
+}).outputFiles[0].text);
+
+if (stale.length) {
+    console.error('Out of date: ' + stale.join(', ') + '. Run npm run bundle and commit the result.');
+    process.exit(1);
+}

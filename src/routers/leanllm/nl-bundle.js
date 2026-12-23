@@ -1542,7 +1542,8 @@ var require_constraintCheck = __commonJS({
       always: true,
       never: true,
       eventually: true,
-      one: true
+      one: true,
+      isSet: true
     };
     function copyExpr(expr, rename) {
       var out;
