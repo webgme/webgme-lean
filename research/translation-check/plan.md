@@ -56,14 +56,34 @@ Other pieces the plan builds on:
 Each pointer is written twice: as a typed field and as an id in `_pointers`. Generate
 `_ptr_faithful_N` theorems, in blocks like `_kids_faithful_N`, that the two agree for every node.
 
-**Now.** The exact contract, from `pointerFieldTerm`:
+**Now.** A WebGME pointer is in one of three states (`core.getPointerPath`, checked 2026-12-22):
 
-- typed field = `some t` exactly when `_pointers` has `(p, t)`, `t` is in the checked model, and
-  `t`'s type is one the metamodel allows for `p`;
-- otherwise the typed field is `none` (unset, target outside the scope, or target of a wrong type);
-  `_pointers` still tells "unset" apart from the other two;
+| State | `getPointerPath` | Listed by `getPointerNames` | How it arises |
+|---|---|---|---|
+| target | the target's path | yes | `setPointer(n, p, t)` |
+| null | `null` | yes | `setPointer(n, p, null)`; an instance can override an inherited target with null |
+| unset | `undefined` | no | never set, or `deletePointer`; **deleting the target also unsets the pointer** |
+
+So a null pointer is always deliberate: a set pointer with no target. It cannot break a META rule
+(null has no type) but can break other rules.
+
+**Gap found:** the reader keeps `null` in `model.json`, but `emitNode` drops it from `_pointers`
+(`filter(!!target)`), so today null reads exactly like unset. Task 0 first fixes the encoding:
+
+- `_pointers : List (String × Option NodeId)`: `(p, some t)` for a target, `(p, none)` for null, no
+  entry for unset;
+- typed field = `some t` exactly when `_pointers` has `(p, some t)`, `t` is in the checked model, and
+  `t`'s type is one the metamodel allows for `p`; otherwise `none` (null, unset, target outside the
+  scope, or target of a wrong type);
 - pointers that hold ids (`holdsIds`) are written as `some id` whatever the target is; their theorem
   is plain equality with `_pointers`.
+
+The `_ptr_faithful_N` theorems then state this contract node by node. What `x->p == null` means in
+the rule language (no target, or exactly null) is a language decision, recorded in the docs before
+`Holds` is written.
+
+**Out of scope** is a choice of ours, not WebGME's: a check reads only the part of the project under
+scrutiny, so a target outside it is known to exist (it is in `_pointers`) but is not read further.
 
 This pins down the encoding that `Holds` (Task 1) must follow. Measure the added time on the car
 right after: the budget for the later tasks depends on it.
