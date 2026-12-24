@@ -35,7 +35,7 @@ function leanReader(types, scope) {
             domainImport: 'DraftDomain',
             theories: theories.forText(body),
             text: 'constraintset Draft for ' + (/^[A-Za-z_]\w*$/.test(scope) ? scope : '«' + scope + '»') + '\n' + body,
-            nodes: [{id: '/', name: '', metaType: scope, attributes: {}, pointers: {}, sets: {}, children: []}]
+            nodes: [{id: '/', guid: '00000000-0000-0000-0000-000000000001', name: '', metaType: scope, attributes: {}, pointers: {}, sets: {}, children: []}]
         });
     };
 }

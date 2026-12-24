@@ -10,7 +10,8 @@ var assert = require('assert'),
     path = require('path'),
     spawnSync = require('child_process').spawnSync,
     leanFix = require('../../src/common/leanFix'),
-    leanCheck = require('../../src/common/leanCheck');
+    guids = require('./guids'),
+    leanCheck = guids(require('../../src/common/leanCheck'));
 
 var LEAN_DIR = path.join(__dirname, '../../lean');
 
@@ -66,7 +67,7 @@ describe('a pointer to a type the META does not allow', function () {
         var link = node('/x/l', 'Link', {src: '/x/k'});
         var program = compile([node('/x/k', 'Link'), link], 'forall l in descendants(Link): l->src != null');
         assert.ok(/_Link_src_target/.test(program.domainModule), 'no target rule');
-        var term = program.modelModule.match(/def (\S+) : Link := \{[^}]*_id := ⟨0x2f782f6c⟩/);
+        var term = program.modelModule.match(new RegExp('def (\\S+) : Link := \\{[^}]*_id := ⟨' + gid('/x/l') + '⟩'));
         assert.ok(term, program.modelModule);
         var log = evaluate(program, ['decide (Linked checkedModel)', '_Link_src_target ' + term[1] + ' resolve',
             'decide (' + term[1] + '.src = none)']);
@@ -104,3 +105,8 @@ describe('a pointer to a subtype of one of several target types', function () {
         assert.ok(!/error/.test(run.stdout + run.stderr) && /true/.test(run.stdout), run.stdout + run.stderr);
     });
 });
+
+// A node's id in Lean: the GUID that test/common/guids.js gives its path.
+function gid(nodePath) {
+    return '0x' + guids.guidOf(nodePath).replace(/-/g, '');
+}

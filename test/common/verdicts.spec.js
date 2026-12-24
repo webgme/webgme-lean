@@ -6,7 +6,7 @@ var assert = require('assert'),
     path = require('path'),
     vm = require('vm'),
     leanFix = require('../../src/common/leanFix'),
-    leanCheck = require('../../src/common/leanCheck'),
+    leanCheck = require('./guids')(require('../../src/common/leanCheck')),
     verdicts = require('../../src/common/verdicts');
 
 var EVIDENCE = {

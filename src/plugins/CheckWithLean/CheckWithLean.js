@@ -19,6 +19,7 @@ define([
     'webgme-lean/verdicts',
     'webgme-lean/theories',
     'webgme-lean/rawProject',
+    'webgme-lean/projectStructure',
     'common/storage/util',
     'fs',
     'path'
@@ -33,6 +34,7 @@ define([
     verdicts,
     theories,
     rawProject,
+    projectStructure,
     storageUtils,
     fs,
     path
@@ -109,6 +111,7 @@ define([
         });
         return {
             id: core.getPath(node),
+            guid: core.getGuid(node),
             name: core.getAttribute(node, 'name') || '',
             metaType: types[0] || '',
             types: types,
@@ -117,6 +120,98 @@ define([
             sets: sets,
             children: core.getChildrenPaths(node) || []
         };
+    }
+
+    /**
+     * The nodes a check relies on: the checked part, the nodes its pointers and sets lead to, and all their containers
+     * and bases, up to the root and the FCO. Each with its GUID, the GUIDs of its container and base, and its kind, for
+     * the structure check (projectStructure). `guids` gives the GUID of each of their paths.
+     */
+    function structureOf(core, rootNode, subtree, described) {
+        var byPath = {};
+        var queue = [];
+        var fcoPath = core.getPath(core.getFCO(rootNode));
+        function add(node) {
+            var nodePath = node && core.getPath(node);
+            if (node && !byPath[nodePath]) {
+                byPath[nodePath] = node;
+                queue.push(node);
+            }
+        }
+        subtree.forEach(add);
+        var targets = {};
+        described.forEach(function (record) {
+            Object.keys(record.pointers || {}).forEach(function (name) {
+                if (record.pointers[name]) {
+                    targets[record.pointers[name]] = true;
+                }
+            });
+            Object.keys(record.sets || {}).forEach(function (name) {
+                (record.sets[name] || []).forEach(function (member) {
+                    targets[member] = true;
+                });
+            });
+        });
+        return Promise.all(Object.keys(targets).filter(function (target) {
+            return !byPath[target];
+        }).map(function (target) {
+            return core.loadByPath(rootNode, target);
+        })).then(function (loaded) {
+            loaded.forEach(add);
+            var entries = [];
+            var guids = {};
+            while (queue.length) {
+                var node = queue.shift();
+                var parent = core.getParent(node);
+                var base = core.getBase(node);
+                var nodePath = core.getPath(node);
+                add(parent);
+                add(base);
+                guids[nodePath] = core.getGuid(node);
+                entries.push({
+                    path: nodePath,
+                    guid: guids[nodePath],
+                    parent: parent ? core.getGuid(parent) : null,
+                    base: base ? core.getGuid(base) : null,
+                    kind: !parent ? 'root' : nodePath === fcoPath ? 'fco' : core.isLibraryRoot(node) ? 'libraryRoot' : 'node'
+                });
+            }
+            return {entries: entries, guids: guids};
+        });
+    }
+
+    /**
+     * The structure check, before any rule: GUIDs, containers and bases as WebGME's core claims to keep them
+     * (projectStructure, WebGMELean.Structure). Lean runs again only when the table changed.
+     */
+    function runStructure(structure, leanDir) {
+        var generatedDir = path.join(leanDir, 'Generated');
+        var storedPath = path.join(generatedDir, 'structure.json');
+        var sourcePath = path.join(generatedDir, 'Structure.lean');
+        var key = sha256([structure.source, fs.readFileSync(path.join(leanDir, 'lean-toolchain'), 'utf8'),
+            fs.readFileSync(path.join(leanDir, 'WebGMELean/Structure.lean'), 'utf8')].join('\n'));
+        var stored = null;
+        try {
+            stored = JSON.parse(fs.readFileSync(storedPath, 'utf8'));
+        } catch (err) {
+            stored = null;
+        }
+        var began = Date.now();
+        if (stored && stored.key === key) {
+            return Promise.resolve({results: stored.results, log: stored.log, reused: true, seconds: stored.seconds || 0});
+        }
+        writeIfChanged(sourcePath, structure.source);
+        return runCommand(['lake', 'build', 'WebGMELean.Structure'], leanDir).then(function () {
+            return runCommand(['lake', 'env', 'lean', sourcePath], leanDir);
+        }).then(function (lean) {
+            var log = (lean.stderr || '') + '\n' + (lean.stdout || '');
+            var results = projectStructure.results(structure, log);
+            var seconds = (Date.now() - began) / 1000;
+            if (lean.code === 0 || lean.code === 1) {
+                fs.writeFileSync(storedPath, JSON.stringify({key: key, results: results, log: log, seconds: seconds}) + '\n');
+            }
+            return {results: results, log: log, reused: false, seconds: seconds};
+        });
     }
 
     function indexTypes(definitions) {
@@ -695,318 +790,379 @@ define([
                 return;
             }
 
-            try {
-                dsl = leanFix.generateDomainDSL({
-                    name: projectName(self),
-                    rootType: modelType,
-                    nodes: leanCheck.metamodelNodes(language)
-                });
-                buildOptions = {
-                    domainSource: leanFix.generateLeanTypes(dsl),
-                    scopeType: modelType,
-                    rootId: rootPath,
-                    nodes: described,
-                    text: text,
-                    theories: theories.forText(text, self.projectKind),
-                    constraintsOnly: !!config.constraintsOnly,
-                    types: indexTypes(dsl.typeDefinitions)
-                };
-                program = leanCheck.buildProgram(buildOptions);
-                program.keepCompiled = config.byMeaning !== false;
-            } catch (buildErr) {
-                callback(buildErr, self.result);
-                return;
-            }
-            var meaningSource = '';
-            var meaningLog = '';
-            function runFiles(verdict) {
-                var files = {
-                    'constraints.txt': text,
-                    'model.json': JSON.stringify(described, null, 2)
-                };
-                if (program && program.domainModule) {
-                    files['Domain.lean'] = program.domainModule;
-                }
-                if (program && program.constraintsModule) {
-                    files['Constraints.lean'] = program.constraintsModule;
-                }
-                if (program && program.modelModule) {
-                    files['Check.lean'] = program.modelModule;
-                }
-                if (verdict) {
-                    files['Verdict.lean'] = verdict.source;
-                }
-                if (meaningSource) {
-                    files['Meaning.lean'] = meaningSource;
-                    files['meaning.log'] = meaningLog;
-                }
-                if (program && program.generalModule) {
-                    files['General.lean'] = program.generalModule;
-                }
-                if (program && program.agreeModule) {
-                    files['Agree.lean'] = program.agreeModule;
-                }
-                (program && program.library || []).forEach(function (file) {
-                    files[path.basename(file)] = fs.readFileSync(path.join(leanDir, file), 'utf8');
-                });
-                if (program && program.source) {
-                    files['model.lean'] = program.source;
-                }
-                return files;
-            }
+            // The GUIDs of the nodes, and of the nodes outside the checked part that it names; the structure check.
+            structureOf(self.core, self.rootNode, subtree, described).then(function (structure) {
+                proceed(structure);
+            }, function (structureErr) {
+                callback(structureErr, self.result);
+            });
 
-            // What the editor shows for each rule (verdicts.js), also when there is no evidence to keep.
-            function resultsOf(evidence, invalid, error, summary) {
-                var results = {
-                    nodeName: rootRecord.name, scope: modelType, summary: summary || '', error: error || '',
-                    constraints: evidence && !Object.keys(invalid).length ? verdicts.ofEvidence(evidence) :
-                        verdicts.ofInvalid(leanCheck.constraintSections(text), invalid),
-                    // broken: what the editor shows; at: the same, each with the element it is about.
-                    metamodel: {checked: 0, broken: [], at: []}, generator: []
-                };
-                (evidence && evidence.theorems || []).forEach(function (theorem) {
-                    if (theorem.kind === 'meta') {
-                        results.metamodel.checked += 1;
-                        if (theorem.status === 'failed') {
-                            results.metamodel.broken.push(theorem.statement);
-                            results.metamodel.at.push({node: theorem.node, statement: theorem.statement});
-                        }
-                    } else if (theorem.kind === 'generator' && theorem.status === 'failed') {
-                        results.generator.push(theorem.name);
-                    }
-                });
-                return results;
-            }
-
-            function publish(logText, report, evidence, results, verdict) {
-                var files = runFiles(verdict);
-                files['results.json'] = JSON.stringify(results, null, 2);
-                if (evidence) {
-                    files['evidence.json'] = JSON.stringify(evidence, null, 2);
-                }
-                files['lean.log'] = logText;
-                saveRunRecord(self, files).then(function () {
-                    report();
-                    self.result.setSuccess(true);
-                    callback(null, self.result);
-                }).catch(function (saveErr) {
-                    self.logger.error('Could not save the Lean run record:', saveErr);
-                    self.createMessage(
-                        self.activeNode,
-                        'The run record could not be saved: ' + (saveErr.message || saveErr),
-                        'warning'
-                    );
-                    report();
-                    self.result.setSuccess(true);
-                    callback(null, self.result);
-                });
-            }
-
-            if (config.generateOnly) {
-                self.createMessage(self.activeNode,
-                    program.ok ? 'Input hash: ' + inputKey(program, leanDir).hash : program.error,
-                    program.ok ? 'info' : 'error');
-                self.result.setSuccess(true);
-                callback(null, self.result);
-                return;
-            }
-
-            function reportInvalid(invalid, error) {
-                var names = Object.keys(invalid);
-                names.forEach(function (name) {
-                    self.createMessage(self.activeNode, name + ' is not a valid rule: ' + invalid[name], 'error');
-                });
-                if (!names.length) {
-                    self.createMessage(self.activeNode, error, 'error');
-                }
-            }
-
-            if (!program.ok) {
-                var invalid = leanCheck.invalidRules(buildOptions, program);
-                publish(leanLog({note: program.error}), function () {
-                    reportInvalid(invalid, program.error);
-                }, null, resultsOf(null, invalid, Object.keys(invalid).length ? '' : program.error));
-                return;
-            }
-
-            var startedAt = new Date();
-
-            function outputOf(lean) {
-                return (lean.stderr || '') + '\n' + (lean.stdout || '');
-            }
-
-            function theoremsOf(lean) {
-                return leanCheck.theoremResults({
-                    source: program.modelModule,
-                    log: outputOf(lean),
-                    text: text,
-                    always: program.always,
-                    nodes: described,
-                    rootId: rootPath,
-                    exitCode: lean.code,
-                    // A null code means Lean was stopped by the time limit.
-                    finished: lean.modelChecked && (lean.code === 0 || lean.code === 1)
-                });
-            }
-
-            function evidenceOf(lean) {
-                var key = inputKey(program, leanDir);
-                var results = lean.results;
-                return {
-                    format: 1,
-                    projectId: self.projectId,
-                    commitHash: self.commitHash,
-                    rootHash: self.core.getHash(self.rootNode),
-                    // With constraintsOnly, fewer nodes are checked than the scope holds, and no META rules.
-                    constraintsOnly: !!config.constraintsOnly,
-                    nodesInScope: described.length,
-                    nodesChecked: program.nodeCount,
-                    nodePath: rootPath,
-                    nodeName: rootRecord.name,
-                    scope: modelType,
-                    constraintSet: (/^\s*constraintset\s+(\S+)/m.exec(text) || [])[1] || '',
-                    inputHash: key.hash,
-                    inputs: key.inputs,
-                    status: results.status,
-                    error: results.error,
-                    theorems: results.theorems,
-                    general: lean.general,
-                    // Per rule: is its generated Lean proved to say what the rule means (research/translation-check)?
-                    translation: lean.translation || [],
-                    // Per rule: is its verdict derived from what the rule means, in the model as WebGME reports it?
-                    meaning: lean.meaning || [],
-                    // The model read a second time from WebGME's export, without its core, and found the same; null when
-                    // not asked for (option compareReading).
-                    reading: reading,
-                    meaningSeconds: lean.meaningAt ? (lean.meaningAt - lean.provedAt) / 1000 : 0,
-                    startedAt: startedAt.toISOString(),
-                    seconds: (lean.checkedAt - startedAt.getTime()) / 1000,
-                    // Broken rules only: how long the proofs that they are broken took, and what is missing.
-                    proofSeconds: lean.verdict ? (lean.provedAt - lean.checkedAt) / 1000 : 0,
-                    proofError: lean.verdict ? lean.verdict.error : ''
-                };
-            }
-
-            /*
-             * Task 4 of research/translation-check/plan.md: read the model a second time, from the project as WebGME
-             * exports it and without WebGME's core, which built `model.json`. If the two readings differ, no verdict is
-             * given: the check would be about a model that is not the one in WebGME.
-             */
-            var reading = null;
-            function compareReading() {
-                var began = Date.now();
-                if (!config.compareReading) {
-                    return Promise.resolve(null);
-                }
-                return storageUtils.getProjectJson(self.project, {commitHash: self.commitHash}).then(function (exported) {
-                    var exportedAt = Date.now();
-                    var differences = rawProject.compare(described, rawProject.read(exported).describe(rootPath, keys), 20);
-                    if (differences.length) {
-                        throw new Error('The model was read twice, by WebGME and from its export, and the readings differ, ' +
-                            'so no verdict is given. This is an error of webgme-lean or of WebGME; please report it. ' +
-                            'First differences (model.json / export):\n' + differences.join('\n'));
-                    }
-                    return {nodes: described.length, exportSeconds: (exportedAt - began) / 1000,
-                        seconds: (Date.now() - began) / 1000};
-                });
-            }
-
-            compareReading().then(function (compared) {
-                reading = compared;
-                return withLock(leanDir, function () {
-                    startedAt = new Date();
-                    return runIncrementalCheck(program, leanDir).then(function (lean) {
-                        // Without built constraints there is nothing to state the theorems about.
-                        return (lean.modelChecked ? runGeneral(program, leanDir) : Promise.resolve([])).then(function (general) {
-                            lean.general = general;
-                            return lean.modelChecked ? runAgree(program, leanDir) : [];
-                        }).then(function (translation) {
-                            Object.assign(lean, {translation: translation, results: theoremsOf(lean), checkedAt: Date.now()});
-                            return runVerdict(program, lean.results, outputOf(lean), leanDir);
-                        }).then(function (verdict) {
-                            Object.assign(lean, {verdict: verdict, provedAt: Date.now()});
-                            return lean.modelChecked ? runMeaning(program, lean.results, verdict, leanDir) : {results: [], source: ''};
-                        }).then(function (meaning) {
-                            meaningSource = meaning.source;
-                            meaningLog = meaning.log || '';
-                            return Object.assign(lean, {meaning: meaning.results, meaningAt: Date.now()});
-                        });
+            function proceed(structure) {
+                var structureProgram;
+                var structureRun = null;
+                try {
+                    dsl = leanFix.generateDomainDSL({
+                        name: projectName(self),
+                        rootType: modelType,
+                        nodes: leanCheck.metamodelNodes(language)
                     });
-                });
-            }).then(function (lean) {
-                var output = outputOf(lean);
-                var evidence = evidenceOf(lean);
-                var invalid = lean.modelChecked ? {} : leanCheck.invalidRules(buildOptions, program, output);
-                var names = Object.keys(invalid);
-                var diagnosis;
-                if (names.length) {
-                    evidence.error = names.map(function (name) {
-                        return name + ' is not a valid rule: ' + invalid[name];
-                    }).join('\n');
+                    buildOptions = {
+                        domainSource: leanFix.generateLeanTypes(dsl),
+                        scopeType: modelType,
+                        rootId: rootPath,
+                        nodes: described,
+                        guids: structure.guids,
+                        text: text,
+                        theories: theories.forText(text, self.projectKind),
+                        constraintsOnly: !!config.constraintsOnly,
+                        types: indexTypes(dsl.typeDefinitions)
+                    };
+                    program = leanCheck.buildProgram(buildOptions);
+                    structureProgram = projectStructure.program(structure.entries);
+                    program.keepCompiled = config.byMeaning !== false;
+                } catch (buildErr) {
+                    callback(buildErr, self.result);
+                    return;
                 }
-                // Diagnose against the model module: theorem lines and Lean errors live there.
-                diagnosis = leanCheck.diagnoseRun({
-                    source: program.modelModule,
-                    log: output,
-                    text: text,
-                    always: program.always,
-                    nodes: described,
-                    rootId: rootPath,
-                    ok: lean.code === 0
-                });
-                function reportMessages() {
-                    if (lean.code === 127) {
+                var meaningSource = '';
+                var meaningLog = '';
+                function runFiles(verdict) {
+                    var files = {
+                        'constraints.txt': text,
+                        'model.json': JSON.stringify(described, null, 2)
+                    };
+                    if (program && program.domainModule) {
+                        files['Domain.lean'] = program.domainModule;
+                    }
+                    if (program && program.constraintsModule) {
+                        files['Constraints.lean'] = program.constraintsModule;
+                    }
+                    if (program && program.modelModule) {
+                        files['Check.lean'] = program.modelModule;
+                    }
+                    if (verdict) {
+                        files['Verdict.lean'] = verdict.source;
+                    }
+                    if (meaningSource) {
+                        files['Meaning.lean'] = meaningSource;
+                        files['meaning.log'] = meaningLog;
+                    }
+                    if (structureProgram) {
+                        // The table and its claims, and the library file that proves the procedures right.
+                        files['ProjectStructure.lean'] = structureProgram.source;
+                        files['Structure.lean'] = fs.readFileSync(path.join(leanDir, 'WebGMELean/Structure.lean'), 'utf8');
+                    }
+                    if (program && program.generalModule) {
+                        files['General.lean'] = program.generalModule;
+                    }
+                    if (program && program.agreeModule) {
+                        files['Agree.lean'] = program.agreeModule;
+                    }
+                    (program && program.library || []).forEach(function (file) {
+                        files[path.basename(file)] = fs.readFileSync(path.join(leanDir, file), 'utf8');
+                    });
+                    if (program && program.source) {
+                        files['model.lean'] = program.source;
+                    }
+                    return files;
+                }
+
+                // What the editor shows for each rule (verdicts.js), also when there is no evidence to keep.
+                function resultsOf(evidence, invalid, error, summary) {
+                    var results = {
+                        nodeName: rootRecord.name, scope: modelType, summary: summary || '', error: error || '',
+                        constraints: evidence && !Object.keys(invalid).length ? verdicts.ofEvidence(evidence) :
+                            verdicts.ofInvalid(leanCheck.constraintSections(text), invalid),
+                        // broken: what the editor shows; at: the same, each with the element it is about.
+                        metamodel: {checked: 0, broken: [], at: []}, generator: [],
+                        // GUIDs, containers and bases, checked before any rule (projectStructure).
+                        structure: structureRun ? structureRun.results : []
+                    };
+                    (evidence && evidence.theorems || []).forEach(function (theorem) {
+                        if (theorem.kind === 'meta') {
+                            results.metamodel.checked += 1;
+                            if (theorem.status === 'failed') {
+                                results.metamodel.broken.push(theorem.statement);
+                                results.metamodel.at.push({node: theorem.node, statement: theorem.statement});
+                            }
+                        } else if (theorem.kind === 'generator' && theorem.status === 'failed') {
+                            results.generator.push(theorem.name);
+                        }
+                    });
+                    return results;
+                }
+
+                function publish(logText, report, evidence, results, verdict) {
+                    var files = runFiles(verdict);
+                    files['results.json'] = JSON.stringify(results, null, 2);
+                    if (evidence) {
+                        files['evidence.json'] = JSON.stringify(evidence, null, 2);
+                    }
+                    files['lean.log'] = logText;
+                    saveRunRecord(self, files).then(function () {
+                        report();
+                        self.result.setSuccess(true);
+                        callback(null, self.result);
+                    }).catch(function (saveErr) {
+                        self.logger.error('Could not save the Lean run record:', saveErr);
                         self.createMessage(
                             self.activeNode,
-                            leanLines(output)[0] || 'Lean is not available. Install elan, then run lake update in the lean directory.',
-                            'error'
+                            'The run record could not be saved: ' + (saveErr.message || saveErr),
+                            'warning'
                         );
-                        return;
-                    }
-                    if (names.length) {
-                        reportInvalid(invalid);
-                        return;
-                    }
-                    // Only what Lean found. The words of the language model are in the results, marked as such.
-                    if (lean.code === 0) {
-                        self.createMessage(self.activeNode, resultText(diagnosis), 'info');
-                    } else {
-                        (diagnosis.failures || []).forEach(function (failure) {
-                            self.createMessage(self.activeNode, failure.detail, 'error');
-                        });
-                    }
-                    lean.general.forEach(function (item) {
-                        self.createMessage(self.activeNode, item.status === 'proved'
-                            ? item.constraint + ', for every model: ' + item.meaning
-                            : 'Lean did not accept ' + item.name + ', a theorem generated for every model. This is a ' +
-                                'generator error. The result for this model stands.',
-                        item.status === 'proved' ? 'info' : 'warning');
+                        report();
+                        self.result.setSuccess(true);
+                        callback(null, self.result);
                     });
-                    self.logger.info('Lean exited ' + lean.code + ' (' +
-                        (lean.domainRebuilt ? 'domain rebuilt' : lean.constraintsRebuilt
-                            ? 'domain reused, constraints rebuilt' : 'domain and constraints reused') + ')');
                 }
-                // No words of the language model on rules with `always`: it was seen to invent causes for "Not shown".
-                var summaryPromise = lean.code === 0 || lean.code === 127 || names.length || (program.always || []).length
-                    ? Promise.resolve('')
-                    : summarizeResult(llmSettings(self.gmeConfig), diagnosis, resultsOf(evidence, invalid).constraints, text, described, rootPath);
-                return summaryPromise.then(function (summary) {
-                    publish(leanLog({
-                        code: lean.code,
-                        command: lean.command,
-                        cwd: leanDir,
-                        note: reuseNote(lean),
-                        stdout: lean.stdout,
-                        stderr: lean.stderr
-                    }), function () {
-                        reportMessages();
-                    }, evidence, resultsOf(evidence, invalid,
-                        lean.code === 127 ? leanLines(output)[0] || 'Lean is not available.' : evidence.error, summary),
-                        lean.verdict);
+
+                if (config.generateOnly) {
+                    self.createMessage(self.activeNode,
+                        program.ok ? 'Input hash: ' + inputKey(program, leanDir).hash : program.error,
+                        program.ok ? 'info' : 'error');
+                    self.result.setSuccess(true);
+                    callback(null, self.result);
+                    return;
+                }
+
+                function reportInvalid(invalid, error) {
+                    var names = Object.keys(invalid);
+                    names.forEach(function (name) {
+                        self.createMessage(self.activeNode, name + ' is not a valid rule: ' + invalid[name], 'error');
+                    });
+                    if (!names.length) {
+                        self.createMessage(self.activeNode, error, 'error');
+                    }
+                }
+
+                if (!program.ok) {
+                    var invalid = leanCheck.invalidRules(buildOptions, program);
+                    publish(leanLog({note: program.error}), function () {
+                        reportInvalid(invalid, program.error);
+                    }, null, resultsOf(null, invalid, Object.keys(invalid).length ? '' : program.error));
+                    return;
+                }
+
+                var startedAt = new Date();
+
+                function outputOf(lean) {
+                    return (lean.stderr || '') + '\n' + (lean.stdout || '');
+                }
+
+                function theoremsOf(lean) {
+                    return leanCheck.theoremResults({
+                        source: program.modelModule,
+                        log: outputOf(lean),
+                        text: text,
+                        always: program.always,
+                        nodes: described,
+                        rootId: rootPath,
+                        exitCode: lean.code,
+                        // A null code means Lean was stopped by the time limit.
+                        finished: lean.modelChecked && (lean.code === 0 || lean.code === 1)
+                    });
+                }
+
+                function evidenceOf(lean) {
+                    var key = inputKey(program, leanDir);
+                    var results = lean.results;
+                    return {
+                        format: 1,
+                        projectId: self.projectId,
+                        commitHash: self.commitHash,
+                        rootHash: self.core.getHash(self.rootNode),
+                        // With constraintsOnly, fewer nodes are checked than the scope holds, and no META rules.
+                        constraintsOnly: !!config.constraintsOnly,
+                        nodesInScope: described.length,
+                        nodesChecked: program.nodeCount,
+                        nodePath: rootPath,
+                        nodeName: rootRecord.name,
+                        scope: modelType,
+                        constraintSet: (/^\s*constraintset\s+(\S+)/m.exec(text) || [])[1] || '',
+                        inputHash: key.hash,
+                        inputs: key.inputs,
+                        status: results.status,
+                        error: results.error,
+                        theorems: results.theorems,
+                        general: lean.general,
+                        // Per rule: is its generated Lean proved to say what the rule means (research/translation-check)?
+                        translation: lean.translation || [],
+                        // Per rule: is its verdict derived from what the rule means, in the model as WebGME reports it?
+                        meaning: lean.meaning || [],
+                        // The model read a second time from WebGME's export, without its core, and found the same; null when
+                        // not asked for (option compareReading).
+                        reading: reading,
+                        // GUIDs, containers and bases of the nodes the check relies on, checked before any rule.
+                        structure: structureRun.results,
+                        structureNodes: structureProgram.nodeCount,
+                        // The time of the Lean run that checked it, also when its answer was kept from an earlier run.
+                        structureSeconds: structureRun.seconds,
+                        meaningSeconds: lean.meaningAt ? (lean.meaningAt - lean.provedAt) / 1000 : 0,
+                        startedAt: startedAt.toISOString(),
+                        seconds: (lean.checkedAt - startedAt.getTime()) / 1000,
+                        // Broken rules only: how long the proofs that they are broken took, and what is missing.
+                        proofSeconds: lean.verdict ? (lean.provedAt - lean.checkedAt) / 1000 : 0,
+                        proofError: lean.verdict ? lean.verdict.error : ''
+                    };
+                }
+
+                /*
+                 * Task 4 of research/translation-check/plan.md: read the model a second time, from the project as WebGME
+                 * exports it and without WebGME's core, which built `model.json`. If the two readings differ, no verdict is
+                 * given: the check would be about a model that is not the one in WebGME.
+                 */
+                var reading = null;
+                function compareReading() {
+                    var began = Date.now();
+                    if (!config.compareReading) {
+                        return Promise.resolve(null);
+                    }
+                    return storageUtils.getProjectJson(self.project, {commitHash: self.commitHash}).then(function (exported) {
+                        var exportedAt = Date.now();
+                        var differences = rawProject.compare(described, rawProject.read(exported).describe(rootPath, keys), 20);
+                        if (differences.length) {
+                            throw new Error('The model was read twice, by WebGME and from its export, and the readings differ, ' +
+                                'so no verdict is given. This is an error of webgme-lean or of WebGME; please report it. ' +
+                                'First differences (model.json / export):\n' + differences.join('\n'));
+                        }
+                        return {nodes: described.length, exportSeconds: (exportedAt - began) / 1000,
+                            seconds: (Date.now() - began) / 1000};
+                    });
+                }
+
+                // No verdict for a project that is not in shape: the record keeps what Lean proved about it.
+                function reportStructure() {
+                    var lines = structureRun.results.filter(function (rule) {
+                        return rule.verdict !== 'holds';
+                    }).map(function (rule) {
+                        return 'Project structure, ' + rule.name + ': ' + (rule.verdict === 'broken' ? 'broken (' + rule.theorem +
+                            ')' : 'not proved') + '. ' + rule.statement + (rule.nodes.length ? ' At: ' + rule.nodes.slice(0, 10).map(function (nodePath) {
+                            return nodePath || '/';
+                        }).join(', ') + (rule.nodes.length > 10 ? ' and ' + (rule.nodes.length - 10) + ' more' : '') : '');
+                    });
+                    var error = 'The project is not in the shape that WebGME\'s core keeps it in, so no rule is checked.\n' +
+                        lines.join('\n');
+                    var results = resultsOf(null, {}, error);
+                    results.constraints.forEach(function (rule) {
+                        rule.detail = 'Not checked, because the project\'s structure is broken.';
+                    });
+                    publish(leanLog({note: 'Project structure', stdout: structureRun.log}), function () {
+                        lines.forEach(function (line) {
+                            self.createMessage(self.activeNode, line, 'error');
+                        });
+                    }, {format: 1, projectId: self.projectId, commitHash: self.commitHash, nodePath: rootPath, status: 'failed',
+                        error: error, structure: structureRun.results, structureNodes: structureProgram.nodeCount, theorems: []}, results);
+                }
+
+                compareReading().then(function (compared) {
+                    reading = compared;
+                    return withLock(leanDir, function () {
+                        startedAt = new Date();
+                        return runStructure(structureProgram, leanDir).then(function (checked) {
+                            structureRun = checked;
+                            // A project that is not in shape gets no verdict: every rule takes its shape for granted.
+                            return checked.results.every(function (rule) { return rule.verdict === 'holds'; }) ?
+                                runIncrementalCheck(program, leanDir) : {structureBroken: true};
+                        }).then(function (lean) {
+                            if (lean.structureBroken) {
+                                return lean;
+                            }
+                            // Without built constraints there is nothing to state the theorems about.
+                            return (lean.modelChecked ? runGeneral(program, leanDir) : Promise.resolve([])).then(function (general) {
+                                lean.general = general;
+                                return lean.modelChecked ? runAgree(program, leanDir) : [];
+                            }).then(function (translation) {
+                                Object.assign(lean, {translation: translation, results: theoremsOf(lean), checkedAt: Date.now()});
+                                return runVerdict(program, lean.results, outputOf(lean), leanDir);
+                            }).then(function (verdict) {
+                                Object.assign(lean, {verdict: verdict, provedAt: Date.now()});
+                                return lean.modelChecked ? runMeaning(program, lean.results, verdict, leanDir) : {results: [], source: ''};
+                            }).then(function (meaning) {
+                                meaningSource = meaning.source;
+                                meaningLog = meaning.log || '';
+                                return Object.assign(lean, {meaning: meaning.results, meaningAt: Date.now()});
+                            });
+                        });
+                    });
+                }).then(function (lean) {
+                    if (lean.structureBroken) {
+                        reportStructure();
+                        return;
+                    }
+                    var output = outputOf(lean);
+                    var evidence = evidenceOf(lean);
+                    var invalid = lean.modelChecked ? {} : leanCheck.invalidRules(buildOptions, program, output);
+                    var names = Object.keys(invalid);
+                    var diagnosis;
+                    if (names.length) {
+                        evidence.error = names.map(function (name) {
+                            return name + ' is not a valid rule: ' + invalid[name];
+                        }).join('\n');
+                    }
+                    // Diagnose against the model module: theorem lines and Lean errors live there.
+                    diagnosis = leanCheck.diagnoseRun({
+                        source: program.modelModule,
+                        log: output,
+                        text: text,
+                        always: program.always,
+                        nodes: described,
+                        rootId: rootPath,
+                        ok: lean.code === 0
+                    });
+                    function reportMessages() {
+                        if (lean.code === 127) {
+                            self.createMessage(
+                                self.activeNode,
+                                leanLines(output)[0] || 'Lean is not available. Install elan, then run lake update in the lean directory.',
+                                'error'
+                            );
+                            return;
+                        }
+                        if (names.length) {
+                            reportInvalid(invalid);
+                            return;
+                        }
+                        // Only what Lean found. The words of the language model are in the results, marked as such.
+                        if (lean.code === 0) {
+                            self.createMessage(self.activeNode, resultText(diagnosis), 'info');
+                        } else {
+                            (diagnosis.failures || []).forEach(function (failure) {
+                                self.createMessage(self.activeNode, failure.detail, 'error');
+                            });
+                        }
+                        lean.general.forEach(function (item) {
+                            self.createMessage(self.activeNode, item.status === 'proved'
+                                ? item.constraint + ', for every model: ' + item.meaning
+                                : 'Lean did not accept ' + item.name + ', a theorem generated for every model. This is a ' +
+                                    'generator error. The result for this model stands.',
+                            item.status === 'proved' ? 'info' : 'warning');
+                        });
+                        self.logger.info('Lean exited ' + lean.code + ' (' +
+                            (lean.domainRebuilt ? 'domain rebuilt' : lean.constraintsRebuilt
+                                ? 'domain reused, constraints rebuilt' : 'domain and constraints reused') + ')');
+                    }
+                    // No words of the language model on rules with `always`: it was seen to invent causes for "Not shown".
+                    var summaryPromise = lean.code === 0 || lean.code === 127 || names.length || (program.always || []).length
+                        ? Promise.resolve('')
+                        : summarizeResult(llmSettings(self.gmeConfig), diagnosis, resultsOf(evidence, invalid).constraints, text, described, rootPath);
+                    return summaryPromise.then(function (summary) {
+                        publish(leanLog({
+                            code: lean.code,
+                            command: lean.command,
+                            cwd: leanDir,
+                            note: reuseNote(lean),
+                            stdout: lean.stdout,
+                            stderr: lean.stderr
+                        }), function () {
+                            reportMessages();
+                        }, evidence, resultsOf(evidence, invalid,
+                            lean.code === 127 ? leanLines(output)[0] || 'Lean is not available.' : evidence.error, summary),
+                            lean.verdict);
+                    });
+                }).catch(function (runErr) {
+                    callback(runErr, self.result);
                 });
-            }).catch(function (runErr) {
-                callback(runErr, self.result);
-            });
+            }
         });
     };
 

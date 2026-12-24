@@ -28,6 +28,11 @@ First release, to become 0.1.0.
 - Lean reads each rule from the text of the rule set (`lean/WebGMELean/Parse.lean`) and proves it is the rule that was checked
   (`X_parsed`); verdicts are stated about the rule as written (`X_holds_from_text`). The JavaScript parser is no longer trusted
   for rules the translation check covers.
+- Nodes are known to Lean by their GUID, not their path, so theorems about two versions of a project name the same node by the
+  same number. The second reader works out the GUIDs from the export and compares them with WebGME's.
+- Project structure, checked in Lean before any rule and for any language: GUIDs are unique, following containers and bases never
+  loops, and only the root lacks a container and only the root, the FCO and library roots lack a base
+  (`lean/WebGMELean/Structure.lean`). If a claim fails, the nodes are named with proofs and no rule is checked.
 - Facts about decimal attributes are proved too: `Val.ident` compares `Float`s exactly.
 - Option "Read the model twice" (`compareReading`): the model is also read from WebGME's export by a second reader that
   does not use WebGME's core (`src/common/rawProject.js`); no verdict if the readings differ. `evidence.json` records
@@ -64,6 +69,9 @@ First release, to become 0.1.0.
   shown* for such rules.
 
 ### Changed
+
+- A theorem counts as accepted only if Lean reported no error ahead of its `#print axioms` answer. Lean adds a theorem whose
+  statement it could not read, and then names no axiom; before, the translation check would have counted such a theorem.
 
 - A rule with `always` in a set without a theory is *Not shown*, no longer refused.
 - Rules about discrete runs are generated as `Runs.Always` and `Runs.Eventually`, no longer as `reachableStd` and `supported`.

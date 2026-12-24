@@ -1342,7 +1342,7 @@
     }
 
     // What offenders names for `supported`: the argument, the number no node has, and the numbers of the elements asked about.
-    var SUPPORT_FAULTS = /^\((\([^()]* checkedModel\))\.faults (\(_Numbered\.missing [^()]*\)) (.*)\)\.map fun i => \(_fco i\)\._id\.path$/;
+    var SUPPORT_FAULTS = /^\((\([^()]* checkedModel\))\.faults (\(_Numbered\.missing [^()]*\)) (.*)\)\.map fun i => \(_fco i\)\._id\.guid$/;
 
     /**
      * Lean terms that list the ids of the elements for which a constraint does not hold: the
@@ -1379,7 +1379,7 @@
                     if (support) {
                         // One list of faults for all of them: an item reached from two places is named once.
                         return '(' + support[1] + '.faults ' + support[2] + ' (' + list + '.flatMap fun ' + element + ' => ' +
-                            support[3] + ')).map fun i => (_fco i)._id.path';
+                            support[3] + ')).map fun i => (_fco i)._id.guid';
                     }
                     return '(' + list + '.flatMap fun ' + element + ' => ' + ids + ')';
                 });
@@ -1397,9 +1397,9 @@
                 // Name where the support breaks off, not every claim above that place.
                 return ['((' + supportName(supportArgs(expr.body)) + ' checkedModel).faults (_Numbered.missing ' +
                     leanIdent(scopeType) + ') (' + list + '.map fun e => _numberOf ' + leanIdent(scopeType) +
-                    ' e._id)).map fun i => (_fco i)._id.path'];
+                    ' e._id)).map fun i => (_fco i)._id.guid'];
             }
-            return [list + '.map fun e => e._id.path'];
+            return [list + '.map fun e => e._id.guid'];
         }
         if (expr.k === 'runs') {
             return [runsOffenders(expr, env, types, scopeType)];
@@ -1408,7 +1408,7 @@
             attr = 'e.' + leanIdent(expr.args[1].name || expr.args[1].v);
             list = wrapped(translateExpr(expr.args[0], env, types, scopeType));
             return ['(' + list + '.filter fun e => (' + list + '.filter fun o => ' +
-                attr.replace('e.', 'o.') + ' == ' + attr + ').length > 1).map fun e => e._id.path'];
+                attr.replace('e.', 'o.') + ' == ' + attr + ').length > 1).map fun e => e._id.guid'];
         }
         return [];
     }
@@ -1423,12 +1423,12 @@
         if (!parts.eventually) {
             return '(let _at := ' + RUNS + 'alwaysAt ' + parts.graph + ' ' + parts.starts + ' ' + parts.settings + '; (' + parts.stateL +
                 '.filter fun ' + state + ' => _at.contains ' + parts.variable + '._id.key && !decide ' + wrapped(parts.body) +
-                ').map fun e => e._id.path)';
+                ').map fun e => e._id.guid)';
         }
         return '(let _at := ' + RUNS + 'escapesAt ' + parts.graph + ' ' + parts.starts + ' ' + parts.settings + ' (fun _k => decide ' +
             wrapped(parts.predBody) + '); ((' + parts.stateL + '.filter fun (_e : ' + leanIdent(parts.decl.state.of) +
-            ') => _at.contains _e._id.key).map fun e => e._id.path) ++ ((' + parts.startL + '.filter fun (_e : ' +
-            leanIdent(parts.decl.start) + ') => _at.contains _e._id.key && !(' + parts.stateL + '.any fun _o => _o._id.key == _e._id.key)).map fun e => e._id.path))';
+            ') => _at.contains _e._id.key).map fun e => e._id.guid) ++ ((' + parts.startL + '.filter fun (_e : ' +
+            leanIdent(parts.decl.start) + ') => _at.contains _e._id.key && !(' + parts.stateL + '.any fun _o => _o._id.key == _e._id.key)).map fun e => e._id.guid))';
     }
 
     // The term in parentheses, unless one pair already encloses all of it.
@@ -1588,18 +1588,58 @@
 
     // A WebGME path as a number: its characters are the bytes, so different paths give different numbers.
     // In hexadecimal, two digits are one character: "/2" is 0x2f32.
-    function idNumber(id) {
-        return '0x' + Array.from(id === '' ? '/' : id).map(function (character) {
-            var code = character.codePointAt(0);
-            if (code < 16 || code > 127) {
-                throw new Error('The path ' + id + ' has a character that Lean cannot be given as part of an id.');
+    // A node's id in Lean is its GUID, a 128-bit number: it stays with the node from one version of the project to the
+    // next, and a path does not. `guids` maps each path of the run to its GUID as 32 hex digits (setGuids).
+    var guids = {};
+
+    function guidHex(guid) {
+        var hex = String(guid || '').replace(/-/g, '').toLowerCase();
+        if (!/^[0-9a-f]{32}$/.test(hex)) {
+            throw new Error('"' + guid + '" is not a GUID.');
+        }
+        return hex;
+    }
+
+    // As WebGME writes a GUID, and as Lean prints one (`_NodeId.guid`).
+    function guidText(guid) {
+        var hex = guidHex(guid);
+        return hex.substr(0, 8) + '-' + hex.substr(8, 4) + '-' + hex.substr(12, 4) + '-' + hex.substr(16, 4) + '-' + hex.substr(20);
+    }
+
+    // The GUIDs of the nodes, and of nodes outside the checked part that the model names (options.guids).
+    function setGuids(nodes, more) {
+        guids = {};
+        Object.keys(more || {}).forEach(function (path) {
+            guids[path] = guidHex(more[path]);
+        });
+        nodes.forEach(function (node) {
+            if (node.guid) {
+                guids[node.id] = guidHex(node.guid);
             }
-            return code.toString(16);
-        }).join('');
+        });
+    }
+
+    function idHex(id) {
+        if (!Object.prototype.hasOwnProperty.call(guids, id)) {
+            throw new Error('No GUID is known for the node ' + (id || '/') + '.');
+        }
+        return guids[id];
+    }
+
+    function idNumber(id) {
+        return '0x' + idHex(id);
     }
 
     function idTerm(id) {
         return '⟨' + idNumber(id) + '⟩';
+    }
+
+    function pathsOfGuids() {
+        var paths = {};
+        Object.keys(guids).forEach(function (path) {
+            paths[guidText(guids[path])] = path;
+        });
+        return paths;
     }
 
     // The target as a value of the pointer's or set's declared type. A target whose type is a subtype of one of
@@ -1806,9 +1846,11 @@
         return lines;
     }
 
-    // The order of the numbers: a longer path is a larger number (no path starts with a zero byte).
+    // The order of the numbers: GUIDs have 32 hex digits, so text order is number order.
     function idCompare(a, b) {
-        return a.length - b.length || (a < b ? -1 : a > b ? 1 : 0);
+        var x = idHex(a);
+        var y = idHex(b);
+        return x < y ? -1 : x > y ? 1 : 0;
     }
 
     // The explanation for a generated self-check, or null. `_kids_faithful_64` is one block.
@@ -1839,7 +1881,7 @@
     var TREE_PART = 128;
 
     // The tree for `cases`, which are [key, value] pairs, as a definition called `name`. A key is a node number, or a path,
-    // which stands for the number of its id. Large trees are cut into definitions of their own: one term with
+    // which stands for the number of its GUID. Large trees are cut into definitions of their own: one term with
     // thousands of nodes overflows the stack of Lean's compiler.
     function treeDef(name, valueType, cases) {
         var sorted = cases.slice().sort(function (a, b) {
@@ -1869,7 +1911,7 @@
     }
 
     function idKey(node) {
-        return node.id === '' ? '/' : node.id;
+        return node.id;
     }
 
     function emitResolve(nodes, rootId) {
@@ -2584,7 +2626,7 @@
         constraint.theorems = [
             'theorem ' + leanIdent(ENOUGH + constraint.name + '_holds') + ' : ∀ ' + x + ' ∈ ' + list + ', ' + condition + enough + ' := by decide +kernel',
             '#eval IO.println (" ".intercalate (' + leanString(OFFENDING) + ' :: ' + leanString(constraint.name) + ' :: ((' + list + '.filter fun ' + x +
-                ' => !decide (' + condition + enough + ')).map fun e => e._id.path)))',
+                ' => !decide (' + condition + enough + ')).map fun e => e._id.guid)))',
             'theorem ' + leanIdent(constraint.name + '_holds') + ' : ' + name + ' checkedModel := fun _b ' + x + ' _in' + (rule.condition ? ' _if' : '') + ' => ' +
                 theory.name + '.' + quantity.law + ' _b ' + Object.keys(theory.conditions).map(function (item) {
                 return leanIdent(THEORY + theory.name + '_' + item + '_holds');
@@ -3995,6 +4037,7 @@
         helpers = {};
         fresh = 0;
         try {
+            setGuids(nodes, options && options.guids);
             parsed = constraintCheck.parseText(text);
             parsed.constraints = desugar(constraintCheck.expandDefines(parsed));
         } catch (err) {
@@ -4159,6 +4202,8 @@
             library: library.map(function (name) { return 'WebGMELean/' + name + '.lean'; }),
             // How many nodes the program holds; fewer than the model has with constraintsOnly.
             nodeCount: nodes.length,
+            // The path of each GUID that Lean may print, for messages.
+            paths: pathsOfGuids(),
             namespace: namespace,
             // Types and META rules: changes only with the META.
             domainModule: domainSource.replace(/\s*$/, '') + '\n\nend ' + namespace + '\n',
@@ -4321,18 +4366,19 @@
     }
 
     // The element ids printed for a constraint (see offenders), as nodes.
+    // Lean prints the GUIDs of the elements that break a rule; the nodes say whose they are.
     function offendingNodes(logText, constraintName, nodes) {
         var ids = {};
         String(logText || '').split(/\r?\n/).forEach(function (line) {
             var words = line.trim().split(' ');
             if (words[0] === OFFENDING && words[1] === constraintName) {
                 words.slice(2).forEach(function (id) {
-                    ids[id] = true;
+                    ids[id.replace(/-/g, '').toLowerCase()] = true;
                 });
             }
         });
         return (nodes || []).filter(function (node) {
-            return ids[node.id];
+            return node.guid && ids[guidHex(node.guid)];
         }).map(function (node) {
             return {id: node.id, name: node.name || ''};
         });
@@ -4355,11 +4401,24 @@
      * What `#print axioms` said a theorem rests on beyond Lean's own axioms: a list, empty when nothing; null when it said nothing
      * about the theorem.
      */
+    // A theorem whose statement Lean could not read is still added, and `#print axioms` then names no axiom. Lean reports
+    // in the order of the file, so an error after the answer for the theorem before and ahead of this one belongs to it.
+    var AXIOMS_ANSWER = /'[^'\s]+' (?:does not depend on any axioms|depends on axioms: \[[^\]]*\])/g;
+
     function axiomsOf(logText, name) {
         var log = String(logText || '').replace(/\r?\n\s*/g, ' ');
         var names = [name, leanIdent(name)].map(function (item) { return item.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'); });
         var match = new RegExp('\'(?:[^\'\\s]*\\.)?(?:' + names.join('|') + ')\' (does not depend on any axioms|depends on axioms: \\[([^\\]]*)\\])').exec(log);
+        var from = 0;
+        var answer;
         if (!match) {
+            return null;
+        }
+        AXIOMS_ANSWER.lastIndex = 0;
+        while ((answer = AXIOMS_ANSWER.exec(log)) && answer.index < match.index) {
+            from = answer.index + answer[0].length;
+        }
+        if (/:\d+:\d+: error/.test(log.slice(from, match.index))) {
             return null;
         }
         return (match[2] || '').split(',').map(function (item) { return item.trim(); }).filter(function (item) {
@@ -4808,8 +4867,10 @@
             }).map(function (item, i) {
                 var ids = (lists[name] || [])[i] || [];
                 var support = SUPPORT_FAULTS.exec(item.ids);
+                // Lean printed GUIDs; the comment gives the path in this version of the project.
                 var list = '[\n' + ids.map(function (id, at) {
-                    return '      ' + idTerm(id) + (at < ids.length - 1 ? ',' : '') + '  -- ' + id;
+                    return '      ⟨0x' + guidHex(id) + '⟩' + (at < ids.length - 1 ? ',' : '') + '  -- ' +
+                        ((program.paths || {})[guidText(id)] || id || '/');
                 }).join('\n') + '\n    ]';
                 var theorem = '\ntheorem ' + leanIdent(name + '_broken_at' + (i ? '_' + (i + 1) : '')) + ' :\n    ';
                 if (!ids.length) {
@@ -4823,7 +4884,7 @@
                         '  WebGMELean.Argument.breaks_exactly_at (by decide +kernel)';
                 }
                 return '\n/-- Exactly these elements break ' + name + '. -/' + theorem +
-                    wrapped(item.ids.replace(/\._id\.path/g, '._id')) + ' = ' + list + ' := by decide +kernel';
+                    wrapped(item.ids.replace(/\._id\.guid/g, '._id')) + ' = ' + list + ' := by decide +kernel';
             }).join('');
         }
         return (source || program.modelModule).split('\n').map(function (line) {

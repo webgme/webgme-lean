@@ -11,7 +11,7 @@ var assert = require('assert'),
     path = require('path'),
     spawnSync = require('child_process').spawnSync,
     leanFix = require('../../src/common/leanFix'),
-    leanCheck = require('../../src/common/leanCheck'),
+    leanCheck = require('./guids')(require('../../src/common/leanCheck')),
     metaLanguage = require('../../src/common/metaLanguage');
 
 var LEAN_DIR = path.join(__dirname, '../../lean');

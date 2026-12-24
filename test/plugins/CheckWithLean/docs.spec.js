@@ -121,7 +121,7 @@ describe('CheckWithLean on the rules in the documentation', function () {
 
     // research/translation-check/plan.md, Task 4: the model is read a second time, from WebGME's export without its core, and
     // found the same; and giving Lean only the nodes the rules read ("Constraints only") changes no verdict.
-    it('reads the model twice and finds the same, and Constraints only changes no verdict', async function () {
+    it('proves the project in shape, reads the model twice and finds the same, and Constraints only changes no verdict', async function () {
         var text = fs.readFileSync(path.join(root, 'docs/constraint-tutorial.md'), 'utf8');
         var rules = text.match(/```constraints\n[\s\S]*?```/g).map(function (block) {
             return block.replace(/```(constraints)?/g, '').replace(/^constraintset .*$/m, '');
@@ -129,6 +129,10 @@ describe('CheckWithLean on the rules in the documentation', function () {
         var result = await run(rules, {compareReading: true, byMeaning: false});
         var evidence = await (await fetch(server.getUrl() + '/rest/blob/view/' + result.artifacts[0] + '/evidence.json')).json();
         assert(evidence.reading && evidence.reading.nodes > 50, JSON.stringify(evidence.reading));
+        // Before any rule: GUIDs, containers and bases of the nodes the check relies on, each claim proved in Lean.
+        assert.deepStrictEqual(evidence.structure.map(function (rule) { return [rule.name, rule.verdict]; }),
+            [['GuidsUnique', 'holds'], ['NoLoops', 'holds'], ['Containers', 'holds'], ['Bases', 'holds']]);
+        assert(evidence.structureNodes > evidence.reading.nodes, String(evidence.structureNodes));
         // Constraints only refuses rules that need the whole model (`.children`, `.siblings`, ...): compare the others.
         var refused = await labels(rules, {constraintsOnly: true, byMeaning: false});
         var kept = rules.split(/^(?=constraint |define )/m).filter(function (chunk) {

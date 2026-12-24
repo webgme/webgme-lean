@@ -5,7 +5,13 @@ var assert = require('assert'),
     os = require('os'),
     path = require('path'),
     spawn = require('child_process').spawn,
-    leanCheck = require('../../src/common/leanCheck');
+    guids = require('./guids'),
+    rawLeanCheck = require('../../src/common/leanCheck'),
+    leanCheck = guids(rawLeanCheck);
+
+function leanGuid(nodePath) {
+    return '0x' + guids.guidOf(nodePath).replace(/-/g, '');
+}
 
 var domain = [
     'namespace Demo',
@@ -14,8 +20,9 @@ var domain = [
     '  key : Nat',
     '  deriving DecidableEq, Repr',
     '',
-    'def _NodeId.path (id : _NodeId) : String :=',
-    '  String.ofList (((List.range (id.key.log2 / 8 + 1)).reverse).map fun i => Char.ofNat (id.key / 256 ^ i % 256))',
+    'def _NodeId.guid (id : _NodeId) : String :=',
+    '  String.ofList ((List.range 32).foldr (fun i rest => (if i = 8 ∨ i = 12 ∨ i = 16 ∨ i = 20 then [\'-\'] else []) ++',
+    '    Nat.digitChar (id.key / 16 ^ (31 - i) % 16) :: rest) [])',
     '',
     'class _Contained (parent child : Type) where',
     '  children : parent → List child',
@@ -172,8 +179,8 @@ describe('leanCheck', function () {
         var program = programFor(1);
         assert.strictEqual(program.ok, true, program.error);
         assert.ok(program.source.indexOf('def checkedModel : Box :=') !== -1);
-        assert.ok(program.source.indexOf('_parent := some ⟨0x2f626f78⟩') !== -1);
-        assert.ok(program.source.indexOf('_containment := [⟨0x2f6974656d30⟩]') !== -1);
+        assert.ok(program.source.indexOf('_parent := some ⟨' + leanGuid('/box') + '⟩') !== -1);
+        assert.ok(program.source.indexOf('_containment := [⟨' + leanGuid('/item0') + '⟩]') !== -1);
         assert.ok(program.source.indexOf('theorem ExactlyOne_holds') !== -1);
         assert.ok(program.source.indexOf('theorem _Box_Item_child_cardinality_holds') !== -1);
         assert.ok(program.source.indexOf('theorem _Box_child_type_holds') !== -1);
@@ -345,7 +352,7 @@ describe('leanCheck', function () {
         assert.strictEqual(program.ok, true, program.error);
         return runLean(program.source).then(function (run) {
             var options = {
-                source: program.source, log: run.output, text: constraintText, nodes: box(2), rootId: '/box',
+                source: program.source, log: run.output, text: constraintText, nodes: guids.fill({nodes: box(2)}).nodes, rootId: '/box',
                 exitCode: run.code, finished: true, ok: run.code === 0
             };
             return {
@@ -635,18 +642,20 @@ describe('leanCheck descendants and unique', function () {
         });
     });
 
-    it('writes a path as a number that Lean can read back, and refuses one it cannot write', function () {
+    it('writes a node\'s GUID as a number that Lean prints back, and refuses a node without one', function () {
         var nodes = nestedBox(['k1', 'k2', 'k3']);
         var options = {domainSource: nestedDomain, scopeType: 'Box', rootId: '/box', nodes: nodes,
             text: nestedText, types: nestedTypes};
         var program = leanCheck.buildProgram(options);
         assert.strictEqual(program.ok, true, program.error);
-        nodes.push({id: '/box/é', name: 'x', metaType: 'Item', children: [], attributes: {key: 'k'}, pointers: {}, sets: {}});
-        nodes[0].children.push('/box/é');
-        assert.strictEqual(leanCheck.buildProgram(options).ok, false);
+        // Without the GUIDs that the plugin gives, there is no id to write.
+        var bare = rawLeanCheck.buildProgram({domainSource: nestedDomain, scopeType: 'Box', rootId: '/box',
+            nodes: nestedBox(['k1']), text: nestedText, types: nestedTypes});
+        assert.strictEqual(bare.ok, false);
+        assert.match(bare.error, /No GUID is known for the node/);
         needsLean.call(this);
-        return runLean(program.source.replace(/end Demo\s*$/, 'example : checkedModel._id.path = "/box" := by decide\n' +
-            'example : (_fco 1)._id.path = "' + nodes[1].id + '" := by decide\nend Demo\n')).then(function (result) {
+        return runLean(program.source.replace(/end Demo\s*$/, 'example : checkedModel._id.guid = "' + guids.guidOf('/box') +
+            '" := by decide\nexample : (_fco 1)._id.guid = "' + nodes[1].guid + '" := by decide\nend Demo\n')).then(function (result) {
             assert.strictEqual(result.code, 0, result.output);
         });
     });

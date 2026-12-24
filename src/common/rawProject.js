@@ -17,6 +17,8 @@
  * - Sets: `_sets.ovr['']` names them (but `_mixins`, the mixins of a concept); `_sets[name][relid]` are members, whose
  *   `member` relation leads to the member.
  * - META nodes are the members of the root's `MetaAspectSet`.
+ * - A node's GUID is not stored. It is its relid as a number, its `_relguid` attribute (from its bases if it has none of
+ *   its own) and its container's GUID, combined by exclusive or, 16 bits at a time; the root's container counts as 0.
  *
  * This is a test, not a proof: two readings that agree are less likely to be both wrong.
  */
@@ -30,6 +32,31 @@
     'use strict';
 
     var RELID = /^(?!(?:atr|reg|ovr)$)-?[0-9qwertyuiopasdfghjklzxcvbnmQWERTYUIOPASDFGHJKLZXCVBNM]+$/;
+    var RELID_POOL = '0123456789qwertyuiopasdfghjklzxcvbnmQWERTYUIOPASDFGHJKLZXCVBNM';
+    var ZERO = '00000000000000000000000000000000';
+
+    // The relid as a number in base 62, in hex, filled up with zeros on the right to 32 digits. As in WebGME, with the
+    // precision of a JavaScript number.
+    function relidHex(relid) {
+        var number = 0;
+        if (typeof relid !== 'string' || !RELID.test(relid)) {
+            return ZERO;
+        }
+        relid.split('').forEach(function (character) {
+            if (character !== '-') {
+                number = number * RELID_POOL.length + RELID_POOL.indexOf(character);
+            }
+        });
+        return (number.toString(16) + ZERO).substr(0, 32);
+    }
+
+    function xorHex(a, b) {
+        var out = '';
+        for (var i = 0; i < 32; i += 4) {
+            out += ('0000' + (parseInt(a.substr(i, 4), 16) ^ parseInt(b.substr(i, 4), 16)).toString(16)).slice(-4);
+        }
+        return out;
+    }
     var HASH = /^#[0-9a-f]{40}$/;
 
     function own(object, key) {
@@ -277,12 +304,34 @@
         return paths;
     };
 
+    // The `_relguid` attribute, from the node or its bases.
+    Project.prototype.relguid = function (node) {
+        for (var current = node; current; current = current.base) {
+            var atr = this.resolve(current.data.atr);
+            if (typeof atr._relguid === 'string') {
+                return (atr._relguid.replace(/-/g, '').toLowerCase() + ZERO).substr(0, 32);
+            }
+        }
+        return ZERO;
+    };
+
+    /** The node's GUID, as WebGME writes it. */
+    Project.prototype.guid = function (node) {
+        var hex;
+        if (!node.guidHex) {
+            node.guidHex = xorHex(xorHex(node.parent ? relidHex(node.relid) : ZERO, this.relguid(node)),
+                node.parent ? this.guid(node.parent).replace(/-/g, '') : ZERO);
+        }
+        hex = node.guidHex;
+        return hex.substr(0, 8) + '-' + hex.substr(8, 4) + '-' + hex.substr(12, 4) + '-' + hex.substr(16, 4) + '-' + hex.substr(20);
+    };
+
     Project.prototype.isMeta = function (node) {
         return own(this.metaPaths, node.path);
     };
 
     /**
-     * The nodes of the subtree at `at`, described as the plugin describes them for `model.json` (id, name, metaType,
+     * The nodes of the subtree at `at`, described as the plugin describes them for `model.json` (id, guid, name, metaType,
      * attributes, pointers, sets, children), META nodes left out. `keys` gives the concept key of each META node path.
      */
     Project.prototype.describe = function (at, keys) {
@@ -310,7 +359,7 @@
                 sets[name] = self.memberPaths(node, name);
             });
             described.push({
-                id: node.path, name: attributes.name || '', metaType: metaType, attributes: attributes,
+                id: node.path, guid: this.guid(node), name: attributes.name || '', metaType: metaType, attributes: attributes,
                 pointers: this.pointers(node), sets: sets,
                 children: children.filter(function (child) { return !self.isMeta(child); }).map(function (child) { return child.path; })
             });
@@ -357,6 +406,9 @@
                 return;
             }
             delete byId[record.id];
+            if (record.guid !== undefined && record.guid !== other.guid) {
+                differ(record.id + ': GUID ' + record.guid + ' / ' + other.guid);
+            }
             if (record.metaType !== other.metaType) {
                 differ(record.id + ': concept ' + record.metaType + ' / ' + other.metaType);
             }

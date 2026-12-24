@@ -250,6 +250,11 @@ After each rule, the check asks Lean what its proof rests on (`#print axioms`). 
 `Decidable` instance says "yes" with `sorry`, or with an `axiom` of its own, from making a rule hold: see
 `test/common/theories/Trusting`. The same is checked for the proofs that a broken rule is broken.
 
+Lean still adds a theorem whose statement it could not read, and `#print axioms` then names no axiom at all. So a theorem counts
+as accepted only if Lean reported no error between the answer for the theorem before it and its own: Lean reports in the order
+of the file. This holds wherever the check reads Lean's answers about axioms (translation check, verdicts from the meaning,
+project structure).
+
 This check is about soundness, not safety: Lean runs the code of a theory while it reads it. That is why only the server's administrator
 adds theories.
 

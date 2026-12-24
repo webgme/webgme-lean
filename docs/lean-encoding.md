@@ -14,7 +14,41 @@ Each meta concept is one section, opened by a line such as `-- State definitions
 
 ## Ids
 
-A node's `_id` is its WebGME path, written as a number: the characters of the path are the bytes of the number, so `/2/k` is `0x2f322f6b`. Different paths always give different numbers, and `_NodeId.path` turns a number back into the path for messages. The kernel compares numbers at once but text character by character. With ids as text, looking up the elements took about 30 of the 37 s in the largest check of BlueROV's safety argument, and the rule itself 3 s.
+A node's `_id` is its WebGME GUID, a 128-bit number: `5f0c1d2e-...` is `0x5f0c1d2e...`. A GUID stays with a node from one
+version of a project to the next, through moves and renames, so the theorems of two versions name the same node by the same
+number; a path names a node only within one commit. A copy gets a new GUID, as in WebGME. `_NodeId.guid` turns the number back
+into WebGME's form for messages, and the plugin turns that into the node's path in the version checked. The kernel compares
+numbers at once but text character by character, which is why the id is a number.
+
+WebGME does not store a node's GUID: it combines the node's relid, its `_relguid` attribute and its container's GUID. The
+plugin takes the GUIDs from WebGME's core; the second reader (below) works them out from the export by itself, and no verdict is
+given if the two differ. That no two nodes share a GUID is the first of the structure claims.
+
+## Project structure
+
+Before any rule, the plugin checks in Lean that the project is in the shape that WebGME's core claims to keep it in
+(`lean/WebGMELean/Structure.lean`, `src/common/projectStructure.js`). The claims are about the nodes the check relies on: the
+checked part, the nodes its pointers and sets lead to, and all their containers and bases up to the root and the FCO. They name
+no modeling language:
+
+| Claim | Says |
+| --- | --- |
+| `GuidsUnique` | No two nodes share a GUID. |
+| `NoLoops` | Following containers and bases from a node never returns to it. |
+| `Containers` | Only the root has no container, there is one root, and every container is in the project. |
+| `Bases` | Only the root, the FCO and the roots of libraries have no base, there is one FCO, and every base is in the project. |
+
+The table given to Lean is a search tree by GUID: each node with the GUIDs of its container and base, its kind (root, FCO,
+library root, other) and a rank. Each claim has a procedure, proved right once in `Structure.lean`, so a project's check is a
+computation the kernel runs. For a project in shape, one pass over the table proves all four (`Structure_healthy`), and each
+claim is a part of it (`Structure_X`); first the table is checked to be a search tree, so every node is found under its own
+GUID. On the self-driving car's argument (11,298 nodes) this takes about 5 s, of which reading the table is 3 s. The ranks are a certificate, not a claim: `NoLoops` holds because each container
+and base has a smaller rank. A broken claim has a theorem that names the nodes (`Structure_X_broken_at_n`, up to ten) and one
+that states the negation (`Structure_X_broken`). With a GUID that repeats, there are no ranks, and `NoLoops` is left undecided.
+
+If a claim is not proved, no rule is checked: each rule takes the project's shape for granted. The run record keeps the table
+and its theorems (`ProjectStructure.lean`) and the results (`structure` in `results.json` and `evidence.json`). The kind of each
+node and the containers and bases come from WebGME's core and are trusted.
 
 ## Pointers
 
@@ -335,11 +369,12 @@ With the option "Read the model twice" (`compareReading`, off by default), the p
 project as WebGME exports it (`storageUtils.getProjectJson`), with a second reader that does not use WebGME's core
 (`src/common/rawProject.js`, Task 4): it follows the stored objects, relations kept at ancestors, inheritance from
 bases (including relations inside an instance), and sets, as WebGME stores them. If the two readings differ in any
-node's concept, attributes, pointers, sets or children, no verdict is given and the error names the first
+node's GUID, concept, attributes, pointers, sets or children, no verdict is given and the error names the first
 differences. `evidence.json` records `reading` (nodes compared, seconds); null when the option is off. Exporting a
 large project takes time (about 30 s for the self-driving car project), hence the option.
 
-What is still trusted: WebGME's export and storage format, as the second reader reads it (a test, not a proof), that
+What is still trusted: WebGME's export and storage format, as the second reader reads it (a test, not a proof), the
+containers, bases and kinds of nodes that the structure check is given, that
 `_ruleText` is the text the user stored (the plugin writes it from the rule set it checks), `Parse.lean` as the reading
 of the rule language's syntax, `Rules.lean` and `Runs.lean` as the definition of what a rule means, and for continuous runs the
 theory's equations. Decimal attributes are compared exactly: a `Float` is a value with decidable equality in Lean's

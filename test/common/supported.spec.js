@@ -11,7 +11,8 @@ var assert = require('assert'),
     path = require('path'),
     spawnSync = require('child_process').spawnSync,
     leanFix = require('../../src/common/leanFix'),
-    leanCheck = require('../../src/common/leanCheck'),
+    guids = require('./guids'),
+    leanCheck = guids(require('../../src/common/leanCheck')),
     metaLanguage = require('../../src/common/metaLanguage');
 
 var LEAN_DIR = path.join(__dirname, '../../lean');
@@ -195,7 +196,9 @@ describe('supported(...) (docs/lean-encoding.md#support)', function () {
         var results = {status: 'failed', theorems: [{name: 'Backed_holds', status: 'failed'}]};
         var dir = fs.mkdtempSync(path.join(os.tmpdir(), 'supported-'));
         var file = path.join(dir, 'model.lean');
-        function accepted(ids) {
+        // Lean prints the GUIDs of the places.
+        function accepted(paths) {
+            var ids = paths.split(' ').map(guids.guidOf).join(' ');
             var source = leanCheck.verdictModule(program, results, '_offending Backed ' + ids, program.source);
             var run;
             assert.match(source, /every element asked about is supported, is one of these, or rests on one/);

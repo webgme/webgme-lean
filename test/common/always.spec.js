@@ -8,7 +8,7 @@ var assert = require('assert'),
     spawnSync = require('child_process').spawnSync,
     constraintCheck = require('../../src/common/constraintCheck'),
     leanFix = require('../../src/common/leanFix'),
-    leanCheck = require('../../src/common/leanCheck'),
+    leanCheck = require('./guids')(require('../../src/common/leanCheck')),
     theories = require('../../src/common/theories'),
     verdicts = require('../../src/common/verdicts');
 

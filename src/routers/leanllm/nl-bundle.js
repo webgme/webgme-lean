@@ -661,9 +661,10 @@ var require_leanFix = __commonJS({
           lines.push("  key : Nat");
           lines.push("  deriving DecidableEq, Repr");
           lines.push("");
-          lines.push("-- The WebGME path: the bytes of the number are its characters. Used in messages, not in proofs.");
-          lines.push("def _NodeId.path (id : _NodeId) : String :=");
-          lines.push("  String.ofList (((List.range (id.key.log2 / 8 + 1)).reverse).map fun i => Char.ofNat (id.key / 256 ^ i % 256))");
+          lines.push("-- The node's GUID as WebGME writes it, 8-4-4-4-12 hex digits. Used in messages, not in proofs.");
+          lines.push("def _NodeId.guid (id : _NodeId) : String :=");
+          lines.push("  String.ofList ((List.range 32).foldr (fun i rest => (if i = 8 \u2228 i = 12 \u2228 i = 16 \u2228 i = 20 then ['-'] else []) ++");
+          lines.push("    Nat.digitChar (id.key / 16 ^ (31 - i) % 16) :: rest) [])");
           lines.push("");
           lines.push(`class ${techType("Contained")} (parent child : Type) where`);
           lines.push("  children : parent \u2192 List child");

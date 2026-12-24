@@ -42,7 +42,7 @@ describe('reading a WebGME project a second time, from its export', function () 
                 }
             });
             core.getSetNames(node).forEach(function (name) { sets[name] = core.getMemberPaths(node, name) || []; });
-            return {id: core.getPath(node), metaType: metaType, attributes: attributes, pointers: pointers, sets: sets,
+            return {id: core.getPath(node), guid: core.getGuid(node), metaType: metaType, attributes: attributes, pointers: pointers, sets: sets,
                 children: core.getChildrenPaths(node).filter(function (id) { return !meta[id]; })};
         });
     }
@@ -105,7 +105,7 @@ describe('reading a WebGME project a second time, from its export', function () 
         return {described: described, exported: exported};
     }
 
-    it('finds what WebGME finds: attributes, pointers in and out of instances, null, sets, children', async function () {
+    it('finds what WebGME finds: GUIDs, attributes, pointers in and out of instances, null, sets, children', async function () {
         var both = await readings();
         var second = rawProject.read(both.exported).describe('', keys);
         assert(both.described.length > 100);
@@ -114,7 +114,7 @@ describe('reading a WebGME project a second time, from its export', function () 
         assert.strictEqual(inner.pointers.next, imported.innerTarget);
     });
 
-    it('notices an attribute, a pointer and a child that the export changed', async function () {
+    it('notices an attribute, a pointer, a GUID and a child that the export changed', async function () {
         var both = await readings();
         function changed(edit) {
             var copy = JSON.parse(JSON.stringify(both.exported));
@@ -137,6 +137,14 @@ describe('reading a WebGME project a second time, from its export', function () 
                 return false;
             });
         });
+        var reguided = changed(function (object) {
+            // The `_relguid` of the node named first: its GUID, and those of everything below it, change.
+            if (object.atr && object.atr.name === 'first' && typeof object.atr._relguid === 'string') {
+                object.atr._relguid = object.atr._relguid.replace(/^./, function (c) { return c === '0' ? '1' : '0'; });
+                return true;
+            }
+            return false;
+        });
         var dropped = changed(function (object) {
             // The root no longer holds the node that `away` leads to.
             if (object._id === both.exported.rootHash && object[imported.outside]) {
@@ -147,6 +155,7 @@ describe('reading a WebGME project a second time, from its export', function () 
         });
         assert.match(renamed.join('\n'), /attributes/);
         assert.match(redirected.join('\n'), /pointers/);
+        assert.match(reguided.join('\n'), /GUID/);
         assert.match(dropped.join('\n'), /not found by the second reader/);
     });
 });

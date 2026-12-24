@@ -12,7 +12,7 @@ var assert = require('assert'),
     path = require('path'),
     spawn = require('child_process').spawn,
     leanFix = require('../../src/common/leanFix'),
-    leanCheck = require('../../src/common/leanCheck'),
+    leanCheck = require('./guids')(require('../../src/common/leanCheck')),
     metaLanguage = require('../../src/common/metaLanguage');
 
 function ref(pathOf, min, max) {

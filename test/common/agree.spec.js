@@ -12,25 +12,40 @@ var assert = require('assert'),
     path = require('path'),
     spawnSync = require('child_process').spawnSync,
     leanFix = require('../../src/common/leanFix'),
-    leanCheck = require('../../src/common/leanCheck'),
+    guids = require('./guids'),
+    leanCheck = guids(require('../../src/common/leanCheck')),
     metaLanguage = require('../../src/common/metaLanguage'),
     theories = require('../../src/common/theories');
+
+// A node's id in Lean: the GUID that test/common/guids.js gives its path.
+function gid(nodePath) {
+    return '0x' + guids.guidOf(nodePath).replace(/-/g, '');
+}
 
 var LEAN_DIR = path.join(__dirname, '../../lean');
 var runs = 0;
 
 // The whole program with the agreement theorems, checked by Lean; `change` may plant a mistake in the generated Lean.
+// The plugin runs the model and each of these checks as files of their own. Here they share one file, so the errors
+// of the model part (rules and META rules that are broken) are marked as earlier, ahead of the line where the check starts.
+function fromLine(log, file, start) {
+    return String(log || '').split(file + ':').map(function (part, i) {
+        var match = i && /^(\d+):(\d+): error/.exec(part);
+        return match && Number(match[1]) < start ? part.replace(': error', ': earlier-error') : part;
+    }).join(file + ':');
+}
+
 function agree(program, change) {
     var ns = program.namespace;
     var body = program.agreeModule.split('namespace ' + ns + '\n\n')[1].replace(new RegExp('\\nend ' + ns + '\\n$'), '');
-    var source = 'import WebGMELean.RulesAgree\nimport WebGMELean.Parse\n' + program.source.replace(new RegExp('end ' + ns + '\\n$'), '') + '\n' + body +
-        '\nend ' + ns + '\n';
+    var prefix = 'import WebGMELean.RulesAgree\nimport WebGMELean.Parse\n' + program.source.replace(new RegExp('end ' + ns + '\\n$'), '') + '\n';
+    var source = prefix + body + '\nend ' + ns + '\n';
     var file = path.join(os.tmpdir(), 'webgme-lean-agree-' + process.pid + '-' + (runs++) + '.lean');
     var run;
     fs.writeFileSync(file, change ? change(source) : source);
     run = spawnSync('lake', ['env', 'lean', file], {cwd: LEAN_DIR, encoding: 'utf8'});
     fs.unlinkSync(file);
-    return leanCheck.agreeResults(program, run.stdout);
+    return leanCheck.agreeResults(program, fromLine(run.stdout, file, prefix.split('\n').length));
 }
 
 // Task 3: the program, then each covered rule's verdict derived from what the rule means (leanCheck.meaningModule), in one
@@ -55,7 +70,7 @@ function meaning(program, verdicts, change) {
     fs.unlinkSync(file);
     return leanCheck.meaningResults(program, verdicts, {facts: module.facts.map(function (fact) {
         return Object.assign({}, fact, {line: fact.line + shift});
-    })}, run.stdout);
+    })}, fromLine(run.stdout, file, before.split('\n').length));
 }
 
 function statusOf(results) {
@@ -403,11 +418,11 @@ describe('verdicts derived from what the rules mean (X_holds_by_meaning)', funct
         });
         var redirected = statusOf(meaning(program, holding(program), function (body) {
             // RedToGreen leads to Yellow instead.
-            return body.replace('[("dst", (.node 0x2f726f6f742f677265656e)), ("src", (.node 0x2f726f6f742f696e6974))]',
-                '[("dst", (.node 0x2f726f6f742f79656c6c6f77)), ("src", (.node 0x2f726f6f742f696e6974))]');
+            return body.replace('[("dst", (.node ' + gid('/root/green') + ')), ("src", (.node ' + gid('/root/init') + '))]',
+                '[("dst", (.node ' + gid('/root/yellow') + ')), ("src", (.node ' + gid('/root/init') + '))]');
         }));
         var dropped = statusOf(meaning(program, holding(program), function (body) {
-            return body.replace(', 0x2f726f6f742f7472616e7333]', ']');
+            return body.replace(', ' + gid('/root/trans3') + ']', ']');
         }));
         assert.strictEqual(statusOf(renamed).UniqueStateNames, 'failed');
         assert.match(renamed.filter(function (item) { return item.constraint === 'UniqueStateNames'; })[0].reason, /_f1/);
@@ -426,7 +441,7 @@ describe('verdicts derived from what the rules mean (X_holds_by_meaning)', funct
         assert.deepStrictEqual(statusOf(meaning(program, verdicts)), COVERAGE_PROVED);
         changed = statusOf(meaning(program, verdicts, function (body) {
             // The raw model lists f2 as a second implementor of x1.
-            return body.replace('[("Implementor", [0x2f612f6631])', '[("Implementor", [0x2f612f6631, 0x2f612f6632])');
+            return body.replace('[("Implementor", [' + gid('/a/f1') + '])', '[("Implementor", [' + gid('/a/f1') + ', ' + gid('/a/f2') + '])');
         }));
         assert.strictEqual(changed.Implemented, 'failed');
         assert.strictEqual(changed.UsesFn, 'proved');
@@ -439,7 +454,7 @@ describe('verdicts derived from what the rules mean (X_holds_by_meaning)', funct
         });
         var changed = statusOf(meaning(runChart({loops: 'fair'}), RUN_SETTINGS[1].verdicts, function (body) {
             // In the raw model, a -> end leads back to a.
-            return body.replace('("dst", (.node 0x2f632f656e64))', '("dst", (.node 0x2f632f61))');
+            return body.replace('("dst", (.node ' + gid('/c/end') + '))', '("dst", (.node ' + gid('/c/a') + '))');
         }));
         assert.deepStrictEqual(changed, {A: 'failed', N: 'failed', E: 'failed', F: 'failed'});
     });
@@ -452,3 +467,17 @@ describe('verdicts derived from what the rules mean (X_holds_by_meaning)', funct
             NamesUnique: 'proved', Coded: 'not covered', LinksSet: 'proved', SomeOpen: 'proved', Leveled: 'proved'});
     });
 });
+
+describe('reading what Lean accepted', function () {
+    it('does not count a theorem with an error ahead of its answer: Lean adds it, and it names no axiom', function () {
+        var program = {agreements: [{name: 'R', covered: true, theorem: 'R_agrees'}, {name: 'S', covered: true, theorem: 'S_agrees'}]};
+        var answers = ["'N.R_agrees' does not depend on any axioms", "'N.R_parsed' does not depend on any axioms",
+            "'N.S_agrees' depends on axioms: [propext]", "'N.S_parsed' does not depend on any axioms"];
+        assert.deepStrictEqual(leanCheck.agreeResults(program, answers.join('\n')).map(function (item) { return item.status; }),
+            ['proved', 'proved']);
+        var misread = answers.slice(0, 2).concat(['Agree.lean:40:12: error: Unknown identifier `S_rul`'], answers.slice(2));
+        assert.deepStrictEqual(leanCheck.agreeResults(program, misread.join('\n')).map(function (item) { return item.status; }),
+            ['proved', 'failed']);
+    });
+});
+

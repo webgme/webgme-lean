@@ -306,14 +306,15 @@ export function generateLeanTypes(dsl: DomainDSL): string {
   lines.push(`namespace ${namespace}`);
   lines.push('');
   lines.push(`structure ${techType('NodeId')} where`);
-  // A number, not text: Lean's kernel compares numbers at once but text character by character. With text,
-  // looking up the elements took most of the time of a check.
+  // The node's GUID as a number: it stays with the node from one version of the project to the next. A number,
+  // not text: Lean's kernel compares numbers at once but text character by character.
   lines.push('  key : Nat');
   lines.push('  deriving DecidableEq, Repr');
   lines.push('');
-  lines.push('-- The WebGME path: the bytes of the number are its characters. Used in messages, not in proofs.');
-  lines.push('def _NodeId.path (id : _NodeId) : String :=');
-  lines.push('  String.ofList (((List.range (id.key.log2 / 8 + 1)).reverse).map fun i => Char.ofNat (id.key / 256 ^ i % 256))');
+  lines.push('-- The node\'s GUID as WebGME writes it, 8-4-4-4-12 hex digits. Used in messages, not in proofs.');
+  lines.push('def _NodeId.guid (id : _NodeId) : String :=');
+  lines.push('  String.ofList ((List.range 32).foldr (fun i rest => (if i = 8 ∨ i = 12 ∨ i = 16 ∨ i = 20 then [\'-\'] else []) ++');
+  lines.push('    Nat.digitChar (id.key / 16 ^ (31 - i) % 16) :: rest) [])');
   lines.push('');
   lines.push(`class ${techType('Contained')} (parent child : Type) where`);
   lines.push('  children : parent → List child');

@@ -12,7 +12,8 @@ var assert = require('assert'),
     path = require('path'),
     spawn = require('child_process').spawn,
     leanFix = require('../../src/common/leanFix'),
-    leanCheck = require('../../src/common/leanCheck'),
+    guids = require('./guids'),
+    leanCheck = guids(require('../../src/common/leanCheck')),
     metaLanguage = require('../../src/common/metaLanguage');
 
 function ref(pathOf, min, max) {
@@ -161,10 +162,10 @@ describe('pointers (docs/lean-encoding.md#pointers)', function () {
         assert.ok(built.domainModule.indexOf('ref : Option Target') !== -1);
         assert.ok(built.domainModule.indexOf('next : Option _NodeId') !== -1);
         assert.strictEqual(built.domainModule.indexOf('_required'), -1);
-        assert.ok(built.source.indexOf('_pointers := [("ref", ⟨0x2f656c736577686572652f74⟩)]') !== -1);
+        assert.ok(built.source.indexOf('_pointers := [("ref", ⟨' + gid('/elsewhere/t') + '⟩)]') !== -1);
         assert.ok(/def n_a_r2 : Ref := \{[^}]*ref := none/.test(built.source));
         assert.ok(/def n_a_r1 : Ref := \{[^}]*ref := \(some n_a_t\)/.test(built.source));
-        assert.ok(/def n_a_s1 : Step := \{[^}]*next := \(some ⟨0x2f612f7332⟩\)/.test(built.source));
+        assert.ok(new RegExp('def n_a_s1 : Step := \\{[^}]*next := \\(some ⟨' + gid('/a/s2') + '⟩\\)').test(built.source));
         assert.ok(built.source.indexOf('_pointers.any fun p => p.1 == "ref"') !== -1);
         assert.ok(built.source.indexOf('.map fun _t => _t.label') !== -1);
     });
@@ -229,8 +230,8 @@ describe('pointers (docs/lean-encoding.md#pointers)', function () {
     it('refuses a typed field that disagrees with _pointers, as a generator error', function () {
         var built = program(false);
         var dropped = built.source.replace(/(def n_a_r1 : Ref := \{[^}]*ref := )\(some n_a_t\)/, '$1none');
-        var redirected = built.source.replace(/(def n_a_s1 : Step := \{[^}]*next := )\(some ⟨0x2f612f7332⟩\)/,
-            '$1(some ⟨0x2f612f7331⟩)');
+        var redirected = built.source.replace(new RegExp('(def n_a_s1 : Step := \\{[^}]*next := )\\(some ⟨' + gid('/a/s2') + '⟩\\)'),
+            '$1(some ⟨' + gid('/a/s1') + '⟩)');
         needsLean.call(this);
         assert.notStrictEqual(dropped, built.source);
         assert.notStrictEqual(redirected, built.source);
@@ -277,3 +278,8 @@ describe('pointers (docs/lean-encoding.md#pointers)', function () {
         assert.match(built.error, /cannot order a value read through a pointer/);
     });
 });
+
+// A node's id in Lean: the GUID that test/common/guids.js gives its path.
+function gid(nodePath) {
+    return '0x' + guids.guidOf(nodePath).replace(/-/g, '');
+}
