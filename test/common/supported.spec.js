@@ -183,6 +183,32 @@ describe('supported(...) (docs/lean-encoding.md#support)', function () {
         assert.deepStrictEqual(check(nodesOf(['c1>w', 'c2>e1', 'd>f'], '/elsewhere')), ['/a/w']);
     });
 
+    it('names the places below a nested forall, once each', function () {
+        var nested = 'forall m in descendants(Case): forall c in descendants(Claim, m): supported(c, Link, Evidence, Away->to)';
+        assert.deepStrictEqual(check(nodesOf(['c1>e1', 'c2>e1']), nested), ['/a/b/d']);
+        assert.deepStrictEqual(check(nodesOf(['c2>e1', 'd>c1', 'd>f']), nested), ['/a/c1']);
+    });
+
+    it('has a proof only for the whole list: Lean refuses one with an element left out or added', function () {
+        var nodes = nodesOf(['c1>e1']);
+        var program = build(nodes);
+        var results = {status: 'failed', theorems: [{name: 'Backed_holds', status: 'failed'}]};
+        var dir = fs.mkdtempSync(path.join(os.tmpdir(), 'supported-'));
+        var file = path.join(dir, 'model.lean');
+        function accepted(ids) {
+            var source = leanCheck.verdictModule(program, results, '_offending Backed ' + ids, program.source);
+            var run;
+            assert.match(source, /every element asked about is supported, is one of these, or rests on one/);
+            fs.writeFileSync(file, source);
+            run = spawnSync('lake', ['env', 'lean', file], {cwd: LEAN_DIR, encoding: 'utf8'});
+            return leanCheck.noteProofs({results: results, source: source, log: run.stdout + run.stderr, finished: true});
+        }
+        assert.strictEqual(accepted('/a/c2 /a/b/d'), '');
+        assert.match(accepted('/a/c2'), /Backed_broken_at/);
+        assert.match(accepted('/a/c2 /a/b/d /a/c1'), /Backed_broken_at/);
+        fs.rmSync(dir, {recursive: true});
+    });
+
     it('does not follow a reference it was not told about', function () {
         assert.deepStrictEqual(check(nodesOf(['c1>w', 'c2>e1', 'd>f']),
             'forall c in descendants(Claim): supported(c, Link, Evidence)'), ['/a/w']);

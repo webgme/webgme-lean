@@ -29,11 +29,12 @@ function pointer(name, target) {
 // Claims backed by Proofs through Backing arrows; Owners, Teams and Robots look after claims.
 var NODES = [
     concept('FCO'), concept('Claim', {attributes: [{name: 'code', type: 'string'}]}), concept('Proof'),
+    concept('Odd-/-name', {attributes: [{name: 'code', type: 'string'}]}),
     concept('Owner', {pointers: [pointer('claim', 'Claim')]}), concept('Team', {pointers: [pointer('claim', 'Claim')]}),
     concept('Robot', {pointers: [pointer('claim', 'Claim')]}),
     concept('Backing', {pointers: [pointer('src', 'FCO'), pointer('dst', 'FCO')]}),
     concept('Group', {containments: [{childType: 'Claim', min: 0, max: null}]}),
-    concept('Case', {containments: ['Claim', 'Proof', 'Owner', 'Team', 'Robot', 'Backing', 'Group'].map(function (name) {
+    concept('Case', {containments: ['Claim', 'Proof', 'Owner', 'Team', 'Robot', 'Backing', 'Group', 'Odd-/-name'].map(function (name) {
         return {childType: name, min: 0, max: null};
     })})
 ];
@@ -86,8 +87,8 @@ describe('theorems for every model (docs/lean-encoding.md#for-every-model)', fun
     });
 
     it('covers support, exactly one and unique values', function () {
-        assert.deepStrictEqual(names('forall c in descendants(Claim): supported(c, Backing, Proof)'), ['Rule_means']);
-        assert.deepStrictEqual(names('forall c in descendants(Claim) where c.code != "": supported(c, Backing, Proof)'), ['Rule_means']);
+        assert.deepStrictEqual(names('forall c in descendants(Claim): supported(c, Backing, Proof)'), ['Rule_means', 'Rule_withdrawn']);
+        assert.deepStrictEqual(names('forall c in descendants(Claim) where c.code != "": supported(c, Backing, Proof)'), ['Rule_means', 'Rule_withdrawn']);
         assert.deepStrictEqual(names('forall c in descendants(Claim): one o in descendants(Owner): o->claim == c'), ['Rule_one_Owner']);
         assert.deepStrictEqual(names('unique(descendants(Claim), code)'), ['Rule_identifies']);
     });
@@ -95,7 +96,7 @@ describe('theorems for every model (docs/lean-encoding.md#for-every-model)', fun
     it('follows nesting, conditions, implies and and', function () {
         assert.deepStrictEqual(names('forall g in descendants(Group): forall c in descendants(Claim, g) where c.code != "": ' +
             'c.name != "" implies ((' + OWNED + ') and (supported(c, Backing, Proof)) and (' + TEAM + '))'),
-        ['Rule_without_Owner', 'Rule_means', 'Rule_without_Team']);
+        ['Rule_without_Owner', 'Rule_means', 'Rule_withdrawn', 'Rule_without_Team']);
         assert.deepStrictEqual(names('(exists o in Owner: o.name == "a") and (exists o in Owner: o.name == "b")'),
             ['Rule_without_Owner', 'Rule_without_Owner_2']);
     });
@@ -111,6 +112,12 @@ describe('theorems for every model (docs/lean-encoding.md#for-every-model)', fun
         assert.throws(function () { build('forall o in descendants(Owner): o->clam != null'); }, /Owner has no pointer "clam"\. It has: claim\./);
         assert.throws(function () { build('forall c in descendants(Claim): c.cod != ""'); }, /Claim has no attribute "cod"\. It has: .*code/);
         assert.throws(function () { build('forall g in descendants(Group): isEmpty(g[children])'); }, /Group has no set "children"\. It has no sets\./);
+    });
+
+    it('keeps a concept name from ending the comment above its theorem', function () {
+        var rule = 'unique(descendants(«Odd-/-name»), code)';
+        assert.deepStrictEqual(names(rule), ['Rule_identifies']);
+        assert.match(build(rule).general[0].source, /^\/-- [^]*Odd- \/ -name[^]*? -\/\ntheorem /);
     });
 
     it('rests on Lean: a wrong statement is refused', function () {

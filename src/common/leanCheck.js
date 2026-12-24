@@ -1341,6 +1341,9 @@
             leanIdent(attrName) + '))';
     }
 
+    // What offenders names for `supported`: the argument, the number no node has, and the numbers of the elements asked about.
+    var SUPPORT_FAULTS = /^\((\([^()]* checkedModel\))\.faults (\(_Numbered\.missing [^()]*\)) (.*)\)\.map fun i => \(_fco i\)\._id\.path$/;
+
     /**
      * Lean terms that list the ids of the elements for which a constraint does not hold: the
      * elements of a `forall` whose body is false, and the elements of a `unique` that share their
@@ -1372,6 +1375,12 @@
                 list = expr.condition ? '(' + domain.list + '.filter fun ' + element + ' => decide ' +
                     wrapped(translateProp(expr.condition, next, types, scopeType)) + ')' : domain.list;
                 return offenders(expr.body, next, types, scopeType).map(function (ids) {
+                    var support = SUPPORT_FAULTS.exec(ids);
+                    if (support) {
+                        // One list of faults for all of them: an item reached from two places is named once.
+                        return '(' + support[1] + '.faults ' + support[2] + ' (' + list + '.flatMap fun ' + element + ' => ' +
+                            support[3] + ')).map fun i => (_fco i)._id.path';
+                    }
                     return '(' + list + '.flatMap fun ' + element + ' => ' + ids + ')';
                 });
             }
@@ -2329,6 +2338,22 @@
         function supported(expr, at) {
             var parts = supportArgs(expr);
             var argument = '(' + supportName(parts) + ' checked)';
+            meaning(expr, at, parts, argument);
+            if (parts.where) {
+                return;     // `eventually` over runs: its "evidence" is a condition on states, which nobody withdraws
+            }
+            // About the argument itself, not the rule, so it also holds in a model that breaks the rule.
+            add('withdrawn', [
+                params + ' (_gone : List Nat)',
+                '    (_ends : ∀ _e ∈ _gone, ∀ _y, (_e, _y) ∉ ' + argument + '.arrows) (_x : Nat) :',
+                '    (' + argument + '.Supported _x ∧ ¬ (' + argument + '.withdraw _gone).Supported _x) ↔',
+                '      ' + argument + '.Supported _x ∧ ∃ _e ∈ _gone, _x = _e ∨ ' + argument + '.Reaches _x _e :=',
+                '  WebGMELean.Argument.lost_iff _ends'
+            ], 'If some ' + parts.evidence + ' elements are no longer accepted, the elements that lose their support are exactly the supported ' +
+                'ones that rest on them (given that nothing is offered in support of those ' + parts.evidence + ' elements).');
+        }
+
+        function meaning(expr, at, parts, argument) {
             var item = '(_numberOf ' + leanIdent(scopeType) + ' (' + translateExpr(parts.item, at.env, types, scopeType) + ')._id)';
             var means = '((' + argument + '.Developed ' + item + ' ∧ ∀ _y, ' + argument + '.Reaches ' + item + ' _y → ' +
                 argument + '.Developed _y) ∧\n      (¬ ' + argument + '.Reaches ' + item + ' ' + item + ' ∧ ∀ _y, ' + argument +
@@ -2416,7 +2441,8 @@
                 constraint: item.constraint,
                 name: item.name,
                 meaning: item.meaning,
-                source: '/-- ' + item.meaning + ' -/\ntheorem ' + item.name + ' ' + item.lines.join('\n')
+                // A concept may be named `a-/b`, which would end the comment.
+                source: '/-- ' + item.meaning.replace(/-(?=\/)|\/(?=-)/g, '$& ') + ' -/\ntheorem ' + item.name + ' ' + item.lines.join('\n')
             };
         });
     }
@@ -4753,8 +4779,8 @@
     /**
      * The model module once more, after a check that found something broken, now with every verdict as a theorem
      * that Lean accepts: `X_holds`, or `X_broken` for its negation. `X_broken_at` states which elements break the
-     * rule: exactly these, or for `supported`, that none of these is supported. Empty when the check gave no verdict
-     * or found nothing broken; Check.lean then says it all.
+     * rule: exactly these, or for `supported`, that support breaks off at these and that every element asked about is
+     * supported, is one of these, or rests on one. Empty when the check gave no verdict or found nothing broken; Check.lean then says it all.
      *
      * @param {object} program - from buildProgram
      * @param {object} results - from theoremResults
@@ -4781,18 +4807,23 @@
                 return item.constraint === name;
             }).map(function (item, i) {
                 var ids = (lists[name] || [])[i] || [];
-                var support = /(\([^()]* checkedModel\))\.faults \(_Numbered\.missing ([^()]*)\)/.exec(item.ids);
+                var support = SUPPORT_FAULTS.exec(item.ids);
                 var list = '[\n' + ids.map(function (id, at) {
                     return '      ' + idTerm(id) + (at < ids.length - 1 ? ',' : '') + '  -- ' + id;
                 }).join('\n') + '\n    ]';
+                var theorem = '\ntheorem ' + leanIdent(name + '_broken_at' + (i ? '_' + (i + 1) : '')) + ' :\n    ';
                 if (!ids.length) {
                     return '';
                 }
-                // What is stated about support is that each of these lacks it. That the trouble starts there is not.
-                return '\n/-- ' + (support ? 'None of these elements is supported.' : 'Exactly these elements break ' +
-                    name + '.') + ' -/\ntheorem ' + leanIdent(name + '_broken_at' + (i ? '_' + (i + 1) : '')) + ' :\n    ' +
-                    (support ? '∀ id ∈ ' + list + ', ¬ ' + support[1] + '.Supported (_numberOf ' + support[2] + ' id)' :
-                        wrapped(item.ids.replace(/\._id\.path/g, '._id')) + ' = ' + list) + ' := by decide +kernel';
+                if (support) {
+                    list = '(' + list + '.map ' + support[2].replace('_Numbered.missing', '_numberOf') + ')';
+                    return '\n/-- Support breaks off at each of these elements, and every element asked about is supported, is one of these, or rests on one. -/' +
+                        theorem + '(∀ c ∈ ' + list + ', ' + support[1] + '.BreaksAt ' + support[2] + ' c) ∧\n    ∀ x ∈ ' + support[3] +
+                        ', ' + support[1] + '.Supported x ∨\n      ∃ c ∈ ' + list + ', x = c ∨ ' + support[1] + '.Reaches x c :=\n' +
+                        '  WebGMELean.Argument.breaks_exactly_at (by decide +kernel)';
+                }
+                return '\n/-- Exactly these elements break ' + name + '. -/' + theorem +
+                    wrapped(item.ids.replace(/\._id\.path/g, '._id')) + ' = ' + list + ' := by decide +kernel';
             }).join('');
         }
         return (source || program.modelModule).split('\n').map(function (line) {
