@@ -3983,6 +3983,56 @@
             'def _ruleRuns : Option (String × ' + RULES + 'RunsDecl) := ' + runs, ''];
     }
 
+    /**
+     * Whether the files Lean checks were made from what the caller read from the project: the text of the rule set and the
+     * model. The translation check ties the rule to the text Lean reads (X_parsed), and the generated model to the raw model
+     * (X_faithful), but both are written by buildProgram from what it was handed. A change made before or at its start would
+     * reach every later step alike, so the caller compares, with copies of its own, against the text of the files. `given`:
+     * buildProgram's options, with copies of the text, nodes and GUIDs. Returns null, or the reason they differ.
+     */
+    // The nodes buildProgram writes into the raw model: all of them, or with Constraints only those the rules can read.
+    function readFrom(given) {
+        var nodes = given.nodes || [];
+        var types = given.types || {};
+        var parsed;
+        var found;
+        var reads = [];
+        if (!given.constraintsOnly) {
+            return nodes;
+        }
+        parsed = constraintCheck.parseText(given.text || '');
+        parsed.constraints = desugar(constraintCheck.expandDefines(parsed));
+        found = applyTheories(parsed, given.theories, types, given.scopeType).filter(function (theory) {
+            return theory.functions || parsed.constraints.some(isAlways);
+        });
+        found.forEach(function (theory) {
+            reads = reads.concat((theory.reads || []).filter(function (name) { return reads.indexOf(name) === -1; }));
+        });
+        parsed.constraints = applyRuns(parsed.constraints, found, types);
+        return readableNodes(nodes, given.rootId, parsed.constraints, types, reads);
+    }
+
+    function givenDiffers(program, given) {
+        var textDef = textHeader(given.text || '', 'none').slice(1, 3).join('\n') + '\n';
+        var raw;
+        if (program.agreeModule && program.agreeModule.indexOf(textDef) < 0 ||
+                program.meaning && program.meaning.text.indexOf(textDef) < 0) {
+            return 'The text of the rule set that Lean reads is not the text in the project.';
+        }
+        if (program.meaning) {
+            try {
+                setGuids(given.nodes || [], given.guids);
+                raw = emitRaw(readFrom(given), given.types || {});
+            } catch (err) {
+                return 'The model read from the project cannot be written for Lean: ' + err.message;
+            }
+            if (raw !== program.meaning.raw) {
+                return 'The model that Lean checks is not the model read from the project.';
+            }
+        }
+        return null;
+    }
+
     // `_NodeId` is a structure around its number: equal ids have equal numbers, and `==` compares the numbers.
     var AGREE_PRELUDE = [
         'theorem _key_inj (a b : _NodeId) : a = b ↔ a.key = b.key := by',
@@ -5103,6 +5153,7 @@
         verdictModule: verdictModule,
         noteProofs: noteProofs,
         buildProgram: buildProgram,
+        givenDiffers: givenDiffers,
         metamodelNodes: metamodelNodes,
         diagnoseRun: diagnoseRun
     };

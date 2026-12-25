@@ -817,7 +817,14 @@ define([
                         constraintsOnly: !!config.constraintsOnly,
                         types: indexTypes(dsl.typeDefinitions)
                     };
+                    // Copies of what was read from the project, kept from the generator, to compare its files with.
+                    var held = Object.assign({}, buildOptions, {text: text, nodes: JSON.parse(JSON.stringify(described)),
+                        guids: Object.assign({}, structure.guids)});
                     program = leanCheck.buildProgram(buildOptions);
+                    var differs = program.ok === false ? null : leanCheck.givenDiffers(program, held);
+                    if (differs) {
+                        throw new Error(differs + ' No verdict is given. This is an error of webgme-lean; please report it.');
+                    }
                     structureProgram = projectStructure.program(structure.entries);
                     program.keepCompiled = config.byMeaning !== false;
                 } catch (buildErr) {

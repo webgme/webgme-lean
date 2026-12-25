@@ -469,6 +469,46 @@ describe('verdicts derived from what the rules mean (X_holds_by_meaning)', funct
 });
 
 describe('reading what Lean accepted', function () {
+    it('refuses files made from another text or another model than the caller read (givenDiffers)', function () {
+        var raw = require('../../src/common/leanCheck');
+        var options;
+        var build = leanCheck.buildProgram;
+        leanCheck.buildProgram = function (given) {
+            options = guids.fill(JSON.parse(JSON.stringify(Object.assign({}, given, {types: undefined}))));
+            options.types = given.types;
+            return build(given);
+        };
+        try {
+            argument();
+        } finally {
+            leanCheck.buildProgram = build;
+        }
+        var held = JSON.parse(JSON.stringify({text: options.text, nodes: options.nodes, guids: options.guids}));
+        held.types = options.types;
+        function made(change) {
+            var copy = JSON.parse(JSON.stringify(Object.assign({}, options, {types: undefined})));
+            copy.types = options.types;
+            return raw.buildProgram(change(copy));
+        }
+        assert.strictEqual(raw.givenDiffers(made(function (given) { return given; }), held), null);
+        // Constraints only: the raw model holds only the nodes the rules read, and so does the copy compared with it.
+        assert.strictEqual(raw.givenDiffers(made(function (given) { return Object.assign(given, {constraintsOnly: true}); }),
+            Object.assign({}, held, {constraintsOnly: true, rootId: options.rootId, scopeType: options.scopeType})), null);
+        // X01 of the planted mistakes: the text changed before the generator.
+        assert.match(raw.givenDiffers(made(function (given) {
+            given.text = given.text.replace(/==/g, '!=');
+            return given;
+        }), held), /text of the rule set/);
+        // X02: a node left out before the generator.
+        assert.match(raw.givenDiffers(made(function (given) {
+            var last = given.nodes[given.nodes.length - 1].id;
+            given.nodes = given.nodes.filter(function (node) { return node.id !== last; }).map(function (node) {
+                return Object.assign({}, node, {children: (node.children || []).filter(function (child) { return child !== last; })});
+            });
+            return given;
+        }), held), /model that Lean checks/);
+    });
+
     it('does not count a theorem with an error ahead of its answer: Lean adds it, and it names no axiom', function () {
         var program = {agreements: [{name: 'R', covered: true, theorem: 'R_agrees'}, {name: 'S', covered: true, theorem: 'S_agrees'}]};
         var answers = ["'N.R_agrees' does not depend on any axioms", "'N.R_parsed' does not depend on any axioms",

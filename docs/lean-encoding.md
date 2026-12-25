@@ -373,9 +373,16 @@ node's GUID, concept, attributes, pointers, sets or children, no verdict is give
 differences. `evidence.json` records `reading` (nodes compared, seconds); null when the option is off. Exporting a
 large project takes time (about 30 s for the self-driving car project), hence the option.
 
+The generator writes `_ruleText` and the raw model from what it is handed. A change made to its input before or at its
+start would reach every later step alike, and the steps above would agree with each other about the wrong text or model.
+So the plugin keeps copies of the text and of the nodes it read, and compares them with the generated files before Lean is
+run (`givenDiffers`): `_ruleText` must be the text, and the raw model must be what the nodes give (with Constraints only,
+the nodes the rules read). If not, no verdict is given. This found nothing on our models; it was added after two planted
+mistakes of that kind (X01, X02 in nfm2027-bluerov's `experiments/generator-mistakes`) went unnoticed.
+
 What is still trusted: WebGME's export and storage format, as the second reader reads it (a test, not a proof), the
 containers, bases and kinds of nodes that the structure check is given, that
-`_ruleText` is the text the user stored (the plugin writes it from the rule set it checks), `Parse.lean` as the reading
+`_ruleText` is the text the user stored (the plugin compares it with the rule set it read), `Parse.lean` as the reading
 of the rule language's syntax, `Rules.lean` and `Runs.lean` as the definition of what a rule means, and for continuous runs the
 theory's equations. Decimal attributes are compared exactly: a `Float` is a value with decidable equality in Lean's
 logic, so the kernel decides such facts.

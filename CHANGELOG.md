@@ -70,6 +70,10 @@ First release, to become 0.1.0.
 
 ### Changed
 
+- Before Lean runs, the plugin compares the generated rule text and raw model with copies of what it read from the project,
+  and gives no verdict if they differ. A change to the generator's input reached every later step alike, so the translation
+  check could not see it.
+
 - A theorem counts as accepted only if Lean reported no error ahead of its `#print axioms` answer. Lean adds a theorem whose
   statement it could not read, and then names no axiom; before, the translation check would have counted such a theorem.
 
