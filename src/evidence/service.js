@@ -30,26 +30,20 @@ function createService(options) {
 
     const checksOf = projectId => checks.filter(check => check.projectId === projectId);
     const notifying = options.notify !== false && typeof webgme.notify === 'function';
-    const WORD = {passed: 'holds', failed: 'broken', error: 'no verdict'};
+    const DONE = ['passed', 'failed', 'error'];
 
-    // One message per commit whose checks are all done. It is sent only when nothing else of the project
-    // is waiting, so catching up on many commits ends in one message, about the newest.
+    // One short message per commit whose checks are all done, with a link to it on the page. It is sent only
+    // when nothing else of the project is waiting, so catching up on many commits ends in one message.
     async function notify(projectId, commitHash) {
-        const rows = [];
         for (const check of checksOf(projectId)) {
             const row = await store.one(projectId, commitHash, check.id);
-            if (!row || !WORD[row.status]) {
+            if (!row || !DONE.includes(row.status)) {
                 return;
             }
-            rows.push({check, row});
         }
-        const holding = rows.filter(item => item.row.status === 'passed').length;
-        const severity = rows.some(item => item.row.status === 'error') ? 'error' :
-            holding === rows.length ? 'success' : 'warning';
-        const message = 'Lean checked commit ' + commitHash.slice(1, 8) + ': ' + holding + ' of ' + rows.length +
-            ' rule sets hold (' + rows.map(item => item.check.title + ' ' + WORD[item.row.status]).join(', ') +
-            '). Details: ' + (options.pageUrl || '/evidence/') + '?project=' + encodeURIComponent(projectId);
-        await webgme.notify(projectId, message, severity);
+        const url = (options.pageUrl || '/evidence/') + '?project=' + encodeURIComponent(projectId) +
+            '&commit=' + encodeURIComponent(commitHash);
+        await webgme.notify(projectId, 'Commit ' + commitHash.slice(1, 8) + ': evidence is ready', url);
     }
 
     async function enqueue(projectId, commitHash, check) {

@@ -43,14 +43,15 @@ stopped, or whose record is about another commit or input, is shown as an error 
 
 When the last check of a commit is done and nothing else of the project is waiting, the service posts
 one message to WebGME's `POST /api/projects/<owner>/<name>/notification`. Every editor that has the
-project open shows it among its notifications, with the sender's user id:
+project open shows it among its notifications, with the sender's user id; clicking it opens the page
+at that commit:
 
 ```text
-guest: Lean checked commit aaf186a: 1 of 4 rule sets hold (Requirements holds, ...). Details: /evidence/?project=guest%2BBlueROV
+guest: Commit aaf186a: evidence is ready
 ```
 
 Catching up on many commits therefore ends in one message, about the newest. `"notify": false` in the
-settings turns this off; `"pageUrl"` changes the address in the message (default `/evidence/`). The
+settings turns this off; `"pageUrl"` changes the address of the link (default `/evidence/`). The
 endpoint is new in webgme-engine (branch `feature/notification`); with an engine that does not have it
 the service logs `no notification` and goes on.
 

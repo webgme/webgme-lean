@@ -42,10 +42,10 @@ function createClient(baseUrl) {
 
     return {
         // One message to the clients that have the project open (WebGME's POST .../notification).
-        notify: (projectId, message, severity) => fetch(baseUrl + projectPath(projectId) + '/notification', {
+        notify: (projectId, message, url) => fetch(baseUrl + projectPath(projectId) + '/notification', {
             method: 'POST',
             headers: {'Content-Type': 'application/json'},
-            body: JSON.stringify({message: message, severity: severity})
+            body: JSON.stringify({message: message, url: url})
         }).then(response => {
             if (!response.ok) {
                 throw new Error('WebGME answered ' + response.status + ' for the notification');

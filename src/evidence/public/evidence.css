@@ -29,3 +29,4 @@ a { color: var(--accent); }
 @media (max-width: 760px) { main { grid-template-columns: 1fr; overflow: auto; } section { overflow: visible; } #detail { border-left: 0; } th { position: static; } }
 ul { margin: 2px 0 8px; padding-left: 20px; }
 .rule { padding: 6px 0; border-bottom: 1px solid var(--line); }
+tr.linked td { background: #eef4fa; }

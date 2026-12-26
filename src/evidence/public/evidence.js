@@ -12,6 +12,7 @@ let webgmeUrl = '';       // empty when the page is served by the WebGME server 
 let commits = [];
 let selected = null;      // {commit, checkId}
 let shown = '';           // what the detail pane currently shows
+let linked = params.get('commit');  // the commit a notification links to, shown first
 
 // Model text is only ever set as text, never as HTML.
 function el(tag, attributes, ...children) {
@@ -36,13 +37,14 @@ async function getJson(url) {
 }
 
 const projectId = () => $('project').value;
+const checks = () => projects[projectId()] || [];
 const evidenceOf = (commit, checkId) => commit.evidence[checkId] || {status: 'none'};
 
 function drawHistory() {
     const checks = projects[projectId()] || [];
     $('head').replaceChildren(el('th', {scope: 'col'}, 'Commit'),
         ...checks.map(check => el('th', {scope: 'col'}, check.title)));
-    $('commits').replaceChildren(...commits.map(commit => el('tr', {},
+    $('commits').replaceChildren(...commits.map(commit => el('tr', {class: commit.hash === linked ? 'linked' : undefined},
         el('td', {}, el('div', {}, commit.message),
             el('div', {class: 'quiet'}, el('code', {}, commit.hash.slice(0, 8)), ' · ' +
                 new Date(commit.time).toLocaleString() + ' · ' + commit.updater.join(', '))),
@@ -145,7 +147,15 @@ async function refresh() {
         const next = await getJson('api/commits?project=' + encodeURIComponent(projectId()));
         const focused = document.activeElement && document.activeElement.dataset.key;
         commits = next;
+        if (linked && !selected && checks().length && commits.some(commit => commit.hash === linked)) {
+            selected = {commit: linked, checkId: checks()[0].id};
+        }
         drawHistory();
+        const row = document.querySelector('tr.linked');
+        if (row && !row.dataset.seen) {
+            row.dataset.seen = 'yes';
+            row.scrollIntoView({block: 'center'});
+        }
         if (focused) {
             const button = document.querySelector('[data-key="' + CSS.escape(focused) + '"]');
             button && button.focus();
@@ -173,6 +183,7 @@ async function refresh() {
         $('project').value = wanted || ids[0];
         $('project').addEventListener('change', () => {
             selected = null;
+            linked = null;
             shown = '';
             $('detail').replaceChildren(el('p', {class: 'quiet'}, 'Choose a result to see its theorems.'));
             refresh();

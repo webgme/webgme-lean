@@ -166,23 +166,22 @@ describe('evidence service', function () {
         inputs[hash(2)] = 'two';
         inputs[hash(3)] = 'three';
         webgme = fakeWebgme(inputs, {status: 'failed'});
-        webgme.notify = async function (projectId, message, severity) {
-            sent.push({projectId: projectId, message: message, severity: severity});
+        webgme.notify = async function (projectId, message, url) {
+            sent.push({projectId: projectId, message: message, url: url});
         };
         service = createService({store: store, webgme: webgme, checks: [CHECK]});
         await service.catchUp();
         await service.idle();
         assert.strictEqual(sent.length, 1);
         assert.strictEqual(sent[0].projectId, PROJECT);
-        assert.strictEqual(sent[0].severity, 'warning');
-        assert.strictEqual(sent[0].message, 'Lean checked commit ' + hash(3).slice(1, 8) +
-            ': 0 of 1 rule sets hold (C broken). Details: /evidence/?project=guest%2BDemo');
+        assert.strictEqual(sent[0].message, 'Commit ' + hash(3).slice(1, 8) + ': evidence is ready');
+        assert.strictEqual(sent[0].url, '/evidence/?project=guest%2BDemo&commit=%23' + '3'.repeat(40));
 
         await withServer(service, async function (post) {
             await post('/webhook', commitEvent(hash(1)));
         });
         assert.strictEqual(sent.length, 2);
-        assert.ok(sent[1].message.startsWith('Lean checked commit ' + hash(1).slice(1, 8)));
+        assert.strictEqual(sent[1].message, 'Commit ' + hash(1).slice(1, 8) + ': evidence is ready');
     });
 
     it('does not notify when told not to, and keeps checking when a message fails', async function () {
