@@ -160,6 +160,46 @@ describe('evidence service', function () {
         assert.strictEqual(store.row(hash(1)).status, 'passed');
     });
 
+    it('tells the clients once a commit is checked, and once after catching up', async function () {
+        var inputs = {}, store = memoryStore(), webgme, service, sent = [];
+        inputs[hash(1)] = 'one';
+        inputs[hash(2)] = 'two';
+        inputs[hash(3)] = 'three';
+        webgme = fakeWebgme(inputs, {status: 'failed'});
+        webgme.notify = async function (projectId, message, severity) {
+            sent.push({projectId: projectId, message: message, severity: severity});
+        };
+        service = createService({store: store, webgme: webgme, checks: [CHECK]});
+        await service.catchUp();
+        await service.idle();
+        assert.strictEqual(sent.length, 1);
+        assert.strictEqual(sent[0].projectId, PROJECT);
+        assert.strictEqual(sent[0].severity, 'warning');
+        assert.strictEqual(sent[0].message, 'Lean checked commit ' + hash(3).slice(1, 8) +
+            ': 0 of 1 rule sets hold (C broken). Details: /evidence/?project=guest%2BDemo');
+
+        await withServer(service, async function (post) {
+            await post('/webhook', commitEvent(hash(1)));
+        });
+        assert.strictEqual(sent.length, 2);
+        assert.ok(sent[1].message.startsWith('Lean checked commit ' + hash(1).slice(1, 8)));
+    });
+
+    it('does not notify when told not to, and keeps checking when a message fails', async function () {
+        var inputs = {}, store = memoryStore(), webgme, service, sent = 0;
+        inputs[hash(1)] = 'one';
+        webgme = fakeWebgme(inputs);
+        webgme.notify = async function () { sent += 1; throw new Error('no endpoint'); };
+        service = createService({store: store, webgme: webgme, checks: [CHECK], notify: false});
+        await service.catchUp();
+        await service.idle();
+        assert.strictEqual(sent, 0);
+        service = createService({store: memoryStore(), webgme: webgme, checks: [CHECK]});
+        await service.catchUp();
+        await service.idle();
+        assert.strictEqual(sent, 1);
+    });
+
     it('serves the page with the words the editor uses', async function () {
         var service = createService({store: memoryStore(), webgme: fakeWebgme({}), checks: [CHECK]});
         var server = await new Promise(function (resolve) {

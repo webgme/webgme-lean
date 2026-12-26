@@ -29,7 +29,7 @@ async function start(settingsFile) {
     const store = await openStore(settings.mongoUri);
     const service = createService({
         store: store, webgme: createClient(settings.webgmeUrl), checks: settings.checks,
-        webgmeUrl: settings.webgmeUrl, log: log
+        webgmeUrl: settings.webgmeUrl, pageUrl: settings.pageUrl, notify: settings.notify, log: log
     });
     // Local only: the service has no login. The WebGME server passes its page on at /evidence.
     const server = service.app.listen(settings.port, '127.0.0.1', () => {

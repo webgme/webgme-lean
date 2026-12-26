@@ -16,6 +16,9 @@ const HISTORY = 100;
  * @param {object} options.webgme - from webgme.js
  * @param {object[]} options.checks - {id, title, projectId, node, scope, text}
  * @param {string} [options.webgmeUrl] - WebGME's address for links when the page is opened directly
+ * @param {boolean} [options.notify=true] - tell the clients that have the project open when a commit's
+ *     results are in (needs webgme.notify, WebGME's POST .../notification)
+ * @param {string} [options.pageUrl='/evidence/'] - where users open the page, for the message
  * @param {function} [options.log]
  */
 function createService(options) {
@@ -26,6 +29,28 @@ function createService(options) {
     let stopped = false;
 
     const checksOf = projectId => checks.filter(check => check.projectId === projectId);
+    const notifying = options.notify !== false && typeof webgme.notify === 'function';
+    const WORD = {passed: 'holds', failed: 'broken', error: 'no verdict'};
+
+    // One message per commit whose checks are all done. It is sent only when nothing else of the project
+    // is waiting, so catching up on many commits ends in one message, about the newest.
+    async function notify(projectId, commitHash) {
+        const rows = [];
+        for (const check of checksOf(projectId)) {
+            const row = await store.one(projectId, commitHash, check.id);
+            if (!row || !WORD[row.status]) {
+                return;
+            }
+            rows.push({check, row});
+        }
+        const holding = rows.filter(item => item.row.status === 'passed').length;
+        const severity = rows.some(item => item.row.status === 'error') ? 'error' :
+            holding === rows.length ? 'success' : 'warning';
+        const message = 'Lean checked commit ' + commitHash.slice(1, 8) + ': ' + holding + ' of ' + rows.length +
+            ' rule sets hold (' + rows.map(item => item.check.title + ' ' + WORD[item.row.status]).join(', ') +
+            '). Details: ' + (options.pageUrl || '/evidence/') + '?project=' + encodeURIComponent(projectId);
+        await webgme.notify(projectId, message, severity);
+    }
 
     async function enqueue(projectId, commitHash, check) {
         const same = job => job.projectId === projectId && job.commitHash === commitHash && job.check === check;
@@ -82,6 +107,9 @@ function createService(options) {
                     await runJob(job);
                 } catch (err) {
                     log('store error: ' + err.message);
+                }
+                if (notifying && !queue.some(next => next.projectId === job.projectId)) {
+                    await notify(job.projectId, job.commitHash).catch(err => log('no notification: ' + err.message));
                 }
             }
         })().finally(() => {

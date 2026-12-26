@@ -39,6 +39,21 @@ The page shows each rule with the labels from [lean-encoding.md](lean-encoding.m
 what the rule means for every model. A theorem is `proved` only if Lean finished and no generated definition is broken. A run that was
 stopped, or whose record is about another commit or input, is shown as an error and is not stored.
 
+## Telling the user
+
+When the last check of a commit is done and nothing else of the project is waiting, the service posts
+one message to WebGME's `POST /api/projects/<owner>/<name>/notification`. Every editor that has the
+project open shows it among its notifications, with the sender's user id:
+
+```text
+guest: Lean checked commit aaf186a: 1 of 4 rule sets hold (Requirements holds, ...). Details: /evidence/?project=guest%2BBlueROV
+```
+
+Catching up on many commits therefore ends in one message, about the newest. `"notify": false` in the
+settings turns this off; `"pageUrl"` changes the address in the message (default `/evidence/`). The
+endpoint is new in webgme-engine (branch `feature/notification`); with an engine that does not have it
+the service logs `no notification` and goes on.
+
 ## Using it
 
 An app needs MongoDB for WebGME's projects **and** users (`gmeauth.js`, not `memorygmeauth.js`), because
