@@ -1,16 +1,15 @@
 /*globals leanVerdicts*/
 'use strict';
 
-const WORDS = {
-    passed: '✓ Holds', failed: '✗ Broken', error: '! No verdict', queued: '… Waiting',
-    checking: '… Checking', none: '– No evidence'
-};
+// One column per source of rules: the project's own, each library's, and the metamodel's (docs/evidence-store.md).
+const PROJECT = 'Project';
+const METAMODEL = 'Metamodel';
+const WAITING = {queued: '… Waiting', checking: '… Checking', none: '– No evidence'};
 const params = new URLSearchParams(location.search);
 const $ = id => document.getElementById(id);
-let projects = {};
 let webgmeUrl = '';       // empty when the page is served by the WebGME server itself
 let commits = [];
-let selected = null;      // {commit, checkId}
+let selected = null;      // {commit, source}
 let shown = '';           // what the detail pane currently shows
 let linked = params.get('commit');  // the commit a notification links to, shown first
 
@@ -37,28 +36,58 @@ async function getJson(url) {
 }
 
 const projectId = () => $('project').value;
-const checks = () => projects[projectId()] || [];
-const evidenceOf = (commit, checkId) => commit.evidence[checkId] || {status: 'none'};
+
+// Project first, then the libraries by name, then the metamodel.
+function columns() {
+    const names = new Set();
+    commits.forEach(commit => Object.keys(commit.evidence.sources || {}).forEach(name => names.add(name)));
+    const rank = name => (name === PROJECT ? 0 : name === METAMODEL ? 2 : 1);
+    return [...names].sort((a, b) => rank(a) - rank(b) || a.localeCompare(b));
+}
+
+const title = source => (source === PROJECT || source === METAMODEL ? source : 'Library ' + source);
+
+// What a cell says: the source's verdict over the checked elements.
+function cell(commit, source) {
+    const evidence = commit.evidence;
+    if (WAITING[evidence.status]) {
+        return {status: evidence.status === 'none' ? 'none' : 'queued', text: WAITING[evidence.status]};
+    }
+    const result = evidence.sources[source];
+    if (!result) {
+        return {status: 'none', text: '–'};
+    }
+    if (result.status === 'passed') {
+        return {status: 'passed', text: '✓ Holds', note: result.of > 1 ? 'in all ' + result.of : ''};
+    }
+    if (result.status === 'failed') {
+        return {status: 'failed', text: '✗ Broken', note: 'in ' + result.failedIn + ' of ' + result.of};
+    }
+    return {status: 'error', text: '! No verdict'};
+}
 
 function drawHistory() {
-    const checks = projects[projectId()] || [];
+    const sources = columns();
     $('head').replaceChildren(el('th', {scope: 'col'}, 'Commit'),
-        ...checks.map(check => el('th', {scope: 'col'}, check.title)));
+        ...sources.map(source => el('th', {scope: 'col'}, title(source))));
     $('commits').replaceChildren(...commits.map(commit => el('tr', {class: commit.hash === linked ? 'linked' : undefined},
         el('td', {}, el('div', {}, commit.message),
-            el('div', {class: 'quiet'}, el('code', {}, commit.hash.slice(0, 8)), ' · ' +
-                new Date(commit.time).toLocaleString() + ' · ' + commit.updater.join(', '))),
-        ...checks.map(check => {
-            const result = evidenceOf(commit, check.id);
+            el('div', {class: 'quiet'}, el('code', {}, commit.hash.slice(1, 8)), ' · ' +
+                new Date(commit.time).toLocaleString() + ' · ' + commit.updater.join(', ')),
+            commit.evidence.targets ? el('div', {class: 'quiet'}, commit.evidence.targets + ' checked, ' +
+                commit.evidence.reused + ' reused') : null,
+            commit.evidence.error ? el('div', {class: 'error'}, commit.evidence.error) : null),
+        ...sources.map(source => {
+            const shownCell = cell(commit, source);
             return el('td', {}, el('button', {
-                class: result.status,
-                'data-key': commit.hash + check.id,
-                'aria-pressed': String(!!selected && selected.commit === commit.hash && selected.checkId === check.id),
+                class: shownCell.status,
+                'data-key': commit.hash + source,
+                'aria-pressed': String(!!selected && selected.commit === commit.hash && selected.source === source),
                 onclick: () => {
-                    selected = {commit: commit.hash, checkId: check.id};
+                    selected = {commit: commit.hash, source: source};
                     refresh();
                 }
-            }, WORDS[result.status]), result.reused ? el('div', {class: 'quiet'}, 'earlier result reused') : null);
+            }, shownCell.text), shownCell.note ? el('div', {class: 'quiet'}, shownCell.note) : null);
         })
     )));
 }
@@ -89,55 +118,88 @@ function metaFailures(theorems) {
         el('pre', {}, nodes.join('\n'))));
 }
 
+// The rules of one source in one element's proof.
+function rulesOf(proof, source) {
+    if (source === METAMODEL) {
+        const meta = proof.theorems.filter(item => item.kind === 'meta');
+        return [el('div', {class: 'quiet'}, meta.filter(item => item.status === 'proved').length + ' of ' + meta.length +
+            ' metamodel rules hold'), ...metaFailures(proof.theorems)];
+    }
+    const byLibrary = {};
+    const original = {};
+    (proof.librarySets || []).forEach(set => set.rules.forEach(rule => {
+        byLibrary[rule.as] = set.library;
+        original[rule.as] = rule.name;
+    }));
+    // Under the library's own column its rules go by the names the library gave them.
+    return leanVerdicts.ofEvidence(proof)
+        .filter(item => (byLibrary[item.name] || PROJECT) === source)
+        .map(item => constraintRow(Object.assign({}, item, {name: original[item.name] || item.name})));
+}
+
+const WORDS = {passed: '✓ Holds', failed: '✗ Broken', error: '! No verdict', checking: '… Checking'};
+
 async function drawDetail() {
     const commit = selected && commits.find(item => item.hash === selected.commit);
-    const check = commit && (projects[projectId()] || []).find(item => item.id === selected.checkId);
-    if (!check) {
+    if (!commit) {
         return;
     }
-    const result = evidenceOf(commit, check.id);
-    const key = [commit.hash, check.id, result.status, result.inputHash].join();
+    const source = selected.source;
+    const key = [commit.hash, source, commit.evidence.status, JSON.stringify(commit.evidence.sources[source] || {})].join();
     if (key === shown) {
         return;
     }
-    const title = el('h2', {}, check.title);
-    const status = el('div', {class: result.status}, WORDS[result.status]);
-    if (!result.inputHash) {
-        const pending = result.status === 'queued' || result.status === 'checking';
+    const heading = [el('h2', {}, title(source)),
+        el('div', {class: 'quiet'}, 'Commit ', el('code', {}, commit.hash.slice(1, 8)), ' · ' + commit.message)];
+    if (WAITING[commit.evidence.status]) {
         shown = key;
-        $('detail').replaceChildren(title, status,
-            result.error ? el('pre', {}, result.error) : el('p', {class: 'quiet'}, {
-                none: 'This commit has not been checked.', queued: 'Waiting for earlier commits.'
-            }[result.status] || 'Lean is working on it.'),
-            pending ? null : el('button', {onclick: () => request(commit.hash, check.id)}, 'Check this commit'));
+        $('detail').replaceChildren(...heading, el('p', {class: 'quiet'}, commit.evidence.status === 'none' ?
+            'This commit has not been checked.' : 'Lean is working on it.'),
+        commit.evidence.status === 'none' ? el('button', {onclick: () => request(commit.hash)}, 'Check this commit') : null);
         return;
     }
-    const proof = await getJson('api/proofs/' + result.inputHash);
-    const of = kind => proof.theorems.filter(item => item.kind === kind);
-    const proved = list => list.filter(item => item.status === 'proved').length;
+    const elements = (await getJson('api/commit?project=' + encodeURIComponent(projectId()) +
+        '&commit=' + encodeURIComponent(commit.hash))).filter(item => item.sources[source]);
     shown = key;
-    $('detail').replaceChildren(title, status,
-        el('dl', {},
-            el('dt', {}, 'Commit'), el('dd', {}, el('code', {}, commit.hash)),
-            el('dt', {}, 'Model version'), el('dd', {}, el('code', {}, commit.root)),
-            el('dt', {}, 'Checked part'), el('dd', {}, proof.nodeName + ' ', el('code', {}, proof.nodePath)),
-            el('dt', {}, 'Lean input'), el('dd', {}, el('code', {}, proof._id)),
-            el('dt', {}, 'First checked'), el('dd', {}, new Date(proof.startedAt).toLocaleString() + ', ' +
-                proof.seconds.toFixed(1) + ' s, ' + proof.inputs.toolchain),
-            el('dt', {}, 'Also covers'), el('dd', {}, (proof.commits.length - 1) + ' other commit(s)')),
-        el('a', {href: webgmeUrl + '/rest/blob/download/' + proof.artifact}, 'Download the Lean files'),
-        el('h3', {}, 'Constraints: ' + proved(of('constraint')) + ' of ' + of('constraint').length + ' hold'),
-        ...leanVerdicts.ofEvidence(proof).map(constraintRow),
-        el('h3', {}, proof.constraintsOnly ? 'Metamodel rules: not part of this check' :
-            'Metamodel rules: ' + proved(of('meta')) + ' of ' + of('meta').length + ' hold'),
-        ...metaFailures(proof.theorems),
-        el('h3', {}, 'Generator self-checks: ' + proved(of('generator')) + ' of ' + of('generator').length + ' passed'));
+    $('detail').replaceChildren(...heading,
+        el('p', {class: 'quiet'}, elements.length === 1 ? 'Checked on one element.' :
+            'Checked on ' + elements.length + ' elements; broken ones first.'),
+        ...elements.sort((a, b) => (a.sources[source].status === 'passed') - (b.sources[source].status === 'passed'))
+            .map(item => {
+                const mine = item.sources[source];
+                const body = el('div', {class: 'target-body'});
+                const details = el('details', mine.status === 'passed' ? {} : {open: ''},
+                    el('summary', {}, el('span', {class: mine.status}, WORDS[mine.status] || mine.status),
+                        ' ' + (item.name || 'unnamed') + ' ', el('code', {}, item.node),
+                        el('span', {class: 'quiet'}, ' ' + item.type + (item.reused ? ' · earlier result reused' : ''))),
+                    body);
+                const fill = async () => {
+                    if (body.dataset.filled) {
+                        return;
+                    }
+                    body.dataset.filled = 'yes';
+                    if (!item.inputHash) {
+                        body.append(el('pre', {}, item.error || 'No result.'));
+                        return;
+                    }
+                    const proof = await getJson('api/proofs/' + item.inputHash);
+                    body.append(...rulesOf(proof, source),
+                        el('div', {class: 'quiet'}, 'Lean input ', el('code', {}, proof._id.slice(0, 12)), ', first checked ' +
+                            new Date(proof.startedAt).toLocaleString() + ' in ' + proof.seconds.toFixed(1) + ' s · ',
+                        el('a', {href: webgmeUrl + '/rest/blob/download/' + proof.artifact}, 'Lean files')));
+                };
+                details.addEventListener('toggle', () => details.open && fill());
+                if (details.open) {
+                    fill();
+                }
+                return details;
+            }));
 }
 
-async function request(commitHash, checkId) {
+async function request(commitHash) {
     await fetch('api/check', {
         method: 'POST', headers: {'Content-Type': 'application/json'},
-        body: JSON.stringify({projectId: projectId(), commitHash, checkId})
+        body: JSON.stringify({projectId: projectId(), commitHash})
     });
     refresh();
 }
@@ -147,8 +209,10 @@ async function refresh() {
         const next = await getJson('api/commits?project=' + encodeURIComponent(projectId()));
         const focused = document.activeElement && document.activeElement.dataset.key;
         commits = next;
-        if (linked && !selected && checks().length && commits.some(commit => commit.hash === linked)) {
-            selected = {commit: linked, checkId: checks()[0].id};
+        const target = linked && commits.find(commit => commit.hash === linked);
+        if (target && !selected && columns().length) {
+            const broken = columns().find(source => cell(target, source).status === 'failed');
+            selected = {commit: linked, source: broken || columns()[0]};
         }
         drawHistory();
         const row = document.querySelector('tr.linked');
@@ -170,22 +234,20 @@ async function refresh() {
 (async function start() {
     try {
         const setup = await getJson('api/projects');
-        projects = setup.projects;
         webgmeUrl = location.pathname.endsWith('/evidence/') ? '' : setup.webgmeUrl;
         const wanted = params.get('project');
-        const ids = Object.keys(projects);
-        if (wanted && !projects[wanted]) {
-            $('notice').textContent = 'No checks are set up for ' + wanted + '.';
+        if (wanted && !setup.projects.includes(wanted)) {
+            $('notice').textContent = 'The evidence service does not follow ' + wanted + '.';
             $('project').parentNode.hidden = true;
             return;
         }
-        $('project').replaceChildren(...ids.map(id => el('option', {value: id}, id)));
-        $('project').value = wanted || ids[0];
+        $('project').replaceChildren(...setup.projects.map(id => el('option', {value: id}, id)));
+        $('project').value = wanted || setup.projects[0];
         $('project').addEventListener('change', () => {
             selected = null;
             linked = null;
             shown = '';
-            $('detail').replaceChildren(el('p', {class: 'quiet'}, 'Choose a result to see its theorems.'));
+            $('detail').replaceChildren(el('p', {class: 'quiet'}, 'Choose a result to see its rules.'));
             refresh();
         });
         await refresh();

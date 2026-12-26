@@ -18,7 +18,7 @@ function createClient(baseUrl) {
             encodeURIComponent(projectId.slice(split + 1));
     }
 
-    async function runCheck(projectId, commitHash, check, generateOnly) {
+    async function runCheck(projectId, commitHash, check, generateOnly, listTargets) {
         const result = await request('/api/plugins/CheckWithLean/run', {
             method: 'POST',
             headers: {'Content-Type': 'application/json'},
@@ -30,7 +30,7 @@ function createClient(baseUrl) {
                 activeSelection: [],
                 pluginConfig: {
                     scope: check.scope, text: check.text, generateOnly: generateOnly, commitHash: commitHash,
-                    constraintsOnly: !!check.constraintsOnly
+                    constraintsOnly: !!check.constraintsOnly, listTargets: !!listTargets
                 }
             })
         });
@@ -53,6 +53,17 @@ function createClient(baseUrl) {
         }),
         commits: (projectId, count) => request(projectPath(projectId) + '/commits?n=' + count),
         commit: (projectId, hash) => request(projectPath(projectId) + '/commits/' + encodeURIComponent(hash)),
+
+        // The elements that a rule set of the project or of a library is written for, with the sources of those sets.
+        async targets(projectId, commitHash, branch) {
+            const result = await runCheck(projectId, commitHash, {node: '', branch: branch, scope: '', text: ''}, false, true);
+            const text = (result.messages || []).map(message => message.message).join('\n');
+            const match = /Targets: (\[.*\])/.exec(text);
+            if (!match) {
+                throw new Error(text || 'No targets were listed.');
+            }
+            return JSON.parse(match[1]);
+        },
 
         // The key of the Lean input this commit generates, without running Lean.
         async inputHash(projectId, commitHash, check) {

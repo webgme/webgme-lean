@@ -30,3 +30,6 @@ a { color: var(--accent); }
 ul { margin: 2px 0 8px; padding-left: 20px; }
 .rule { padding: 6px 0; border-bottom: 1px solid var(--line); }
 tr.linked td { background: #eef4fa; }
+#detail details { border-bottom: 1px solid var(--line); padding: 6px 0; }
+#detail summary { cursor: pointer; }
+.target-body { padding: 4px 0 4px 18px; }

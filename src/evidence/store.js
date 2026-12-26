@@ -6,7 +6,8 @@ const {MongoClient} = require('mongodb');
  * Two collections:
  *
  *   proofs    one document per Lean input (_id is the input hash): every theorem and its result
- *   evidence  one document per commit and check: which proof applies to that commit
+ *   evidence  per commit, one document for each checked element (which proof applies to it) and one, checkId '*',
+ *             that sums the commit up
  *
  * An edit that does not change the Lean input adds an evidence document that points to a proof
  * that is already there.
@@ -29,6 +30,7 @@ async function openStore(uri, options) {
         saveProof: proof => proofs.updateOne({_id: proof._id}, {$setOnInsert: proof}, {upsert: true}),
         commitsWithProof: inputHash => evidence.find({inputHash: inputHash}).sort({queuedAt: 1}).toArray(),
         evidence: projectId => evidence.find({projectId: projectId}).toArray(),
+        ofCommit: (projectId, commitHash) => evidence.find({projectId: projectId, commitHash: commitHash}).toArray(),
         one: (projectId, commitHash, checkId) =>
             evidence.findOne({_id: evidenceId(projectId, commitHash, checkId)}),
         unfinished: () => evidence.find({status: {$in: ['queued', 'checking']}}).sort({queuedAt: 1}).toArray(),

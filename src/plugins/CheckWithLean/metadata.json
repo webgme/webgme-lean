@@ -69,6 +69,14 @@
       "readOnly": false
     },
     {
+      "name": "listTargets",
+      "displayName": "List targets",
+      "description": "List the elements that a rule set of the project or of a library is written for, without checking them. The evidence service checks each of them.",
+      "value": false,
+      "valueType": "boolean",
+      "readOnly": false
+    },
+    {
       "name": "commitHash",
       "displayName": "Commit",
       "description": "Check the model as it was in this commit. When empty, the open version is checked.",

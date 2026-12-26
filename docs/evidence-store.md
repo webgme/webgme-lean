@@ -14,10 +14,18 @@ WebGME ── COMMIT webhook ──▶ evidence service ── looks up the inpu
 
 1. WebGME posts the commit's hash to `/webhook`. Only the hash is used; everything that is recorded is
    read back from WebGME.
-2. CheckWithLean runs with `generateOnly` and returns the **input hash**: SHA-256 over the three
-   generated Lean modules, the library files they rest on and the Lean version.
-3. If a result for that hash is stored, the commit points to it. Otherwise CheckWithLean runs Lean,
-   and the new result is stored.
+2. CheckWithLean runs with `listTargets` and names the **elements to check**: every element of the
+   project, outside its libraries, whose concept a rule set is written for. The sets are the project's own
+   (in the root's registry) and those its libraries carry ([libraries.md](libraries.md)); a set for ROOT
+   applies wherever a check runs but names no element by itself. Nothing about what to check is configured
+   in the service.
+3. For each element, CheckWithLean runs with `generateOnly` and returns the **input hash**: SHA-256 over
+   the three generated Lean modules, the library files they rest on and the Lean version. If a result for
+   that hash is stored, the element points to it. Otherwise CheckWithLean runs Lean on the element, with
+   every rule set written for it, and the new result is stored.
+4. Each element's result is split by where its rules came from: the project, each library, and the
+   metamodel (META rules). The commit's summary says, per source, whether its rules hold on every element
+   it was checked on, or on how many they are broken.
 
 Every commit is checked. Commits wait in a queue and are handled one at a time, in order.
 
@@ -26,7 +34,8 @@ Every commit is checked. Commits wait in a queue and are handled one at a time, 
 | Collection | One document per | Holds |
 | --- | --- | --- |
 | `proofs` | input hash | Every theorem with its result, the Lean version, the time taken, the first commit, and the id of the run record (all Lean files) in WebGME's blob storage |
-| `evidence` | commit and check | Status, the model's root hash, the input hash, and whether an earlier result was reused |
+| `evidence` | commit and checked element | Status, the input hash, whether an earlier result was reused, and the result per source |
+| `evidence` | commit (`checkId` `*`) | The commit's status, how many elements were checked and reused, and per source: status, on how many elements broken, of how many |
 
 The run record contains the same data as `evidence.json`, so it can be read without the database.
 
@@ -35,7 +44,9 @@ of a `forall` for which the condition is false, or the elements of a `unique` th
 computes the list from the same collection and condition as the theorem, and the list is then proved as well
 ([the proof of a broken rule](lean-encoding.md#the-proof-of-a-broken-rule)). Constraints of other shapes, such as `exists`, have an empty list.
 
-The page shows each rule with the labels from [lean-encoding.md](lean-encoding.md#what-a-result-says), and under it
+The page has one column per source: *Project*, *Library &lt;name&gt;* for each library, and *Metamodel*. A cell
+says whether that source's rules hold on all the elements it was checked on, or on how many they are broken;
+clicking it lists the elements, broken ones first, each with its rules. The page shows each rule with the labels from [lean-encoding.md](lean-encoding.md#what-a-result-says), and under it
 what the rule means for every model. A theorem is `proved` only if Lean finished and no generated definition is broken. A run that was
 stopped, or whose record is about another commit or input, is shown as an error and is not stored.
 
@@ -61,7 +72,8 @@ An app needs MongoDB for WebGME's projects **and** users (`gmeauth.js`, not `mem
 WebGME looks up webhook addresses there. nfm2027-bluerov is the example:
 
 - `config/config.evidence.js`: the webhook and the page at `/evidence`;
-- `config/evidence.json`: addresses, and which constraint file is checked on which node;
+- `config/evidence.json`: addresses, and the projects to follow, `[{"projectId", "branch"?, "constraintsOnly"?}]`.
+  `constraintsOnly` lists concepts whose elements are checked without META rules (for very large ones);
 - `evidence.js`: starts the service.
 
 New projects get the webhook when they are created. For an existing project, add it with

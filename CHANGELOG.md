@@ -71,9 +71,11 @@ First release, to become 0.1.0.
 - `never` and `eventually` beside `always`, over the runs that a theory declares for a language. Discrete runs are a start and a
   step concept, with no Lean: `theories/StateChart/StatechartRuns.json` comes with webgme-lean. A language without runs gets *Not
   shown* for such rules.
-- The evidence service (`src/evidence`, [docs/evidence-store.md](docs/evidence-store.md)) tells the editors that have the
-  project open when a commit's results are in, through WebGME's `POST .../notification` (webgme-engine branch
-  `feature/notification`).
+- The evidence service (`src/evidence`, [docs/evidence-store.md](docs/evidence-store.md)) checks, on every commit, each element
+  that a rule set of the project or of one of its libraries is written for (CheckWithLean's new `listTargets`), and its page
+  has one column per source of rules: the project, each library, the metamodel. It tells the editors that have the project
+  open when a commit's evidence is ready ("Commit abc1234: evidence is ready", a link to the page), through WebGME's
+  `POST .../notification` (webgme/webgme-engine#392, webgme/webgme#1821).
 
 ### Changed
 

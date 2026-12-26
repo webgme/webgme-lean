@@ -231,5 +231,86 @@
         return copy;
     }
 
-    return {keysOf: keysOf, join: join, theoryFor: theoryFor, translate: translate};
+    /** The name of the project's own rule set and of the metamodel among the sources of a result. */
+    var PROJECT = 'Project';
+    var METAMODEL = 'Metamodel';
+
+    /**
+     * Which concepts a rule set is written for, and by which sources: {concept key: ['Project', library, ...]}. The
+     * project's own set counts with the scope in its header (or `scope`); a library's sets with theirs, in the project's
+     * keys. Sets for ROOT, or without a scope, apply wherever a check runs and name no concept here.
+     */
+    function targetTypes(own, scope, sets, concepts) {
+        var result = {};
+        function add(type, source) {
+            if (!type || type === constraintCheck.DEFAULT_SCOPE) {
+                return;
+            }
+            result[type] = result[type] || [];
+            if (result[type].indexOf(source) === -1) {
+                result[type].push(source);
+            }
+        }
+        if (own && own.trim()) {
+            add(constraintCheck.scopeInText(own) || scope, PROJECT);
+        }
+        (sets || []).filter(function (set) { return set.text && set.text.trim(); }).forEach(function (set) {
+            var libraryKeys = keysOf(concepts, set.library);
+            parts(set.text).forEach(function (text) {
+                var header = /^\s*constraintset\s+\S+\s+for\s+(«[^»\n]*»|\S+)/m.exec(text);
+                var local = header ? header[1].replace(/^«|»$/g, '') : '';
+                add(Object.prototype.hasOwnProperty.call(libraryKeys, local) ? libraryKeys[local] : local, set.library);
+            });
+        });
+        return result;
+    }
+
+    /**
+     * A check's result split by where the rules came from: {source: {status, broken, rules}}. status is passed, failed or
+     * error (some rule has no verdict); broken counts the elements that break the source's rules. The project's own rules
+     * are those no library brought; META rules are the metamodel's. Generator self-checks belong to no source: one that
+     * fails leaves every source without a verdict.
+     */
+    function bySource(evidence) {
+        var owner = {};
+        var result = {};
+        var generatorFailed = (evidence.theorems || []).some(function (theorem) {
+            return theorem.kind === 'generator' && theorem.status !== 'proved';
+        });
+        (evidence.librarySets || []).forEach(function (set) {
+            set.rules.forEach(function (rule) {
+                owner[rule.as] = set.library;
+                result[set.library] = result[set.library] || {status: 'passed', broken: 0, rules: 0};
+            });
+        });
+        (evidence.theorems || []).forEach(function (theorem) {
+            var source;
+            if (theorem.kind === 'constraint') {
+                source = owner[theorem.name.replace(/_holds$/, '')] || PROJECT;
+            } else if (theorem.kind === 'meta') {
+                source = METAMODEL;
+            } else {
+                return;
+            }
+            var entry = result[source] = result[source] || {status: 'passed', broken: 0, rules: 0};
+            entry.rules += 1;
+            if (theorem.status === 'failed') {
+                entry.broken += (theorem.brokenBy || []).length;
+                if (entry.status === 'passed') {
+                    entry.status = 'failed';
+                }
+            } else if (theorem.status !== 'proved') {
+                entry.status = 'error';
+            }
+        });
+        Object.keys(result).forEach(function (source) {
+            if (evidence.status === 'error' || generatorFailed) {
+                result[source].status = 'error';
+            }
+        });
+        return result;
+    }
+
+    return {keysOf: keysOf, join: join, theoryFor: theoryFor, translate: translate, targetTypes: targetTypes,
+        bySource: bySource, PROJECT: PROJECT, METAMODEL: METAMODEL};
 }));

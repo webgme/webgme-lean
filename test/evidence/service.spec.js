@@ -3,7 +3,8 @@
 var assert = require('assert'),
     createService = require('../../src/evidence/service').createService,
     PROJECT = 'guest+Demo',
-    CHECK = {id: 'c', title: 'C', projectId: PROJECT, node: '/1', scope: 'Box', text: 'constraintset C for Box'};
+    PROJECTS = [{projectId: PROJECT}],
+    TARGET = {node: '/1', name: 'Box 1', type: 'Box', sources: ['Project']};
 
 function hash(digit) {
     return '#' + String(digit).repeat(40);
@@ -17,10 +18,13 @@ function memoryStore() {
     }
     return {
         proofs: proofs,
-        row: function (commitHash) { return rows[key(PROJECT, commitHash, 'c')]; },
+        row: function (commitHash, node) { return rows[key(PROJECT, commitHash, node || '/1')]; },
         proof: async function (id) { return proofs[id] || null; },
         saveProof: async function (proof) { proofs[proof._id] = proofs[proof._id] || proof; },
         evidence: async function () { return Object.values(rows); },
+        ofCommit: async function (p, c) {
+            return Object.values(rows).filter(function (row) { return row.projectId === p && row.commitHash === c; });
+        },
         one: async function (p, c, i) { return rows[key(p, c, i)] || null; },
         unfinished: async function () {
             return Object.values(rows).filter(function (row) {
@@ -33,18 +37,21 @@ function memoryStore() {
     };
 }
 
-// `inputs` maps a commit to the input it generates; `overrides` changes the evidence record.
+// `inputs` maps a commit to the input it generates; `overrides` changes the evidence record. One element, TARGET, is
+// checked, unless `targets` is set.
 function fakeWebgme(inputs, overrides) {
     var runs = [];
     return {
         runs: runs,
+        targets: async function () { return this.list || [TARGET]; },
         commits: async function () { return Object.keys(inputs).reverse().map(function (id) { return {_id: id}; }); },
         commit: async function (p, commitHash) { return {root: 'root of ' + commitHash}; },
         inputHash: async function (p, commitHash) { return inputs[commitHash]; },
         check: async function (p, commitHash) {
             runs.push(commitHash);
             return {artifact: 'a', evidence: Object.assign({
-                commitHash: commitHash, inputHash: inputs[commitHash], status: 'passed', theorems: []
+                commitHash: commitHash, inputHash: inputs[commitHash], status: 'passed',
+                theorems: [{name: 'Rule_holds', kind: 'constraint', status: 'proved'}]
             }, overrides)};
         }
     };
@@ -75,7 +82,7 @@ describe('evidence service', function () {
         inputs[hash(1)] = 'same';
         inputs[hash(2)] = 'same';
         webgme = fakeWebgme(inputs);
-        service = createService({store: store, webgme: webgme, checks: [CHECK]});
+        service = createService({store: store, webgme: webgme, projects: PROJECTS});
         await withServer(service, async function (post) {
             assert.strictEqual((await post('/webhook', commitEvent(hash(1)))).status, 202);
             await service.idle();
@@ -91,7 +98,7 @@ describe('evidence service', function () {
         var inputs = {}, store = memoryStore(), service;
         inputs[hash(1)] = 'one';
         service = createService({
-            store: store, webgme: fakeWebgme(inputs, {commitHash: hash(9)}), checks: [CHECK]
+            store: store, webgme: fakeWebgme(inputs, {commitHash: hash(9)}), projects: PROJECTS
         });
         await withServer(service, function (post) { return post('/webhook', commitEvent(hash(1))); });
         assert.strictEqual(store.row(hash(1)).status, 'error');
@@ -102,7 +109,7 @@ describe('evidence service', function () {
         var inputs = {}, store = memoryStore(), service;
         inputs[hash(1)] = 'one';
         service = createService({
-            store: store, webgme: fakeWebgme(inputs, {status: 'error', error: 'stopped'}), checks: [CHECK]
+            store: store, webgme: fakeWebgme(inputs, {status: 'error', error: 'stopped'}), projects: PROJECTS
         });
         await withServer(service, function (post) { return post('/webhook', commitEvent(hash(1))); });
         assert.strictEqual(store.row(hash(1)).error, 'stopped');
@@ -120,7 +127,7 @@ describe('evidence service', function () {
             }
             return first(p, commitHash);
         };
-        service = createService({store: store, webgme: webgme, checks: [CHECK]});
+        service = createService({store: store, webgme: webgme, projects: PROJECTS});
         await withServer(service, async function (post) {
             await post('/webhook', commitEvent(hash(1)));
             while (!release) {
@@ -136,7 +143,7 @@ describe('evidence service', function () {
 
     it('ignores other events, unknown projects and malformed hashes', async function () {
         var webgme = fakeWebgme({}), store = memoryStore(),
-            service = createService({store: store, webgme: webgme, checks: [CHECK]});
+            service = createService({store: store, webgme: webgme, projects: PROJECTS});
         await withServer(service, async function (post) {
             assert.strictEqual((await post('/webhook', {event: 'TAG_CREATED', projectId: PROJECT})).status, 204);
             assert.strictEqual((await post('/webhook', commitEvent('../x'))).status, 204);
@@ -152,8 +159,8 @@ describe('evidence service', function () {
         inputs[hash(2)] = 'two';
         inputs[hash(3)] = 'three';
         webgme = fakeWebgme(inputs);
-        await store.setEvidence(PROJECT, hash(1), 'c', {status: 'checking'});
-        service = createService({store: store, webgme: webgme, checks: [CHECK]});
+        await store.setEvidence(PROJECT, hash(1), '*', {status: 'checking'});
+        service = createService({store: store, webgme: webgme, projects: PROJECTS});
         await service.catchUp();
         await service.idle();
         assert.deepStrictEqual(webgme.runs, [hash(1), hash(2), hash(3)]);
@@ -169,7 +176,7 @@ describe('evidence service', function () {
         webgme.notify = async function (projectId, message, url) {
             sent.push({projectId: projectId, message: message, url: url});
         };
-        service = createService({store: store, webgme: webgme, checks: [CHECK]});
+        service = createService({store: store, webgme: webgme, projects: PROJECTS});
         await service.catchUp();
         await service.idle();
         assert.strictEqual(sent.length, 1);
@@ -189,18 +196,59 @@ describe('evidence service', function () {
         inputs[hash(1)] = 'one';
         webgme = fakeWebgme(inputs);
         webgme.notify = async function () { sent += 1; throw new Error('no endpoint'); };
-        service = createService({store: store, webgme: webgme, checks: [CHECK], notify: false});
+        service = createService({store: store, webgme: webgme, projects: PROJECTS, notify: false});
         await service.catchUp();
         await service.idle();
         assert.strictEqual(sent, 0);
-        service = createService({store: memoryStore(), webgme: webgme, checks: [CHECK]});
+        service = createService({store: memoryStore(), webgme: webgme, projects: PROJECTS});
         await service.catchUp();
         await service.idle();
         assert.strictEqual(sent, 1);
     });
 
+    it('checks every element a rule set is for, and sums the result up per source', async function () {
+        var store = memoryStore(), webgme, service, inputs = {};
+        inputs[hash(1)] = 'one';
+        webgme = fakeWebgme(inputs);
+        webgme.list = [{node: '/1', name: 'A', type: 'GSN', sources: ['Lib']},
+            {node: '/2', name: 'B', type: 'GSN', sources: ['Lib']},
+            {node: '/3', name: 'C', type: 'Reqs', sources: ['Project']}];
+        webgme.inputHash = async function (p, commitHash, check) { return 'input of ' + check.node; };
+        webgme.check = async function (p, commitHash, check) {
+            webgme.runs.push(check.node + (check.constraintsOnly ? ' without META' : ''));
+            return {artifact: 'a', evidence: {commitHash: commitHash, inputHash: 'input of ' + check.node,
+                status: check.node === '/2' ? 'failed' : 'passed',
+                librarySets: check.node === '/3' ? [] : [{library: 'Lib', rules: [{name: 'R', as: 'Lib__R'}]}],
+                theorems: check.node === '/3' ? [{name: 'Own_holds', kind: 'constraint', status: 'proved'}] : [
+                    {name: 'Lib__R_holds', kind: 'constraint', status: check.node === '/2' ? 'failed' : 'proved',
+                        brokenBy: check.node === '/2' ? [{id: 'x'}, {id: 'y'}] : []},
+                    {name: '_m_holds', kind: 'meta', status: 'proved'}]}};
+        };
+        service = createService({store: store, webgme: webgme, projects: [{projectId: PROJECT, constraintsOnly: ['Reqs']}]});
+        await withServer(service, function (post) { return post('/webhook', commitEvent(hash(1))); });
+        assert.deepStrictEqual(webgme.runs, ['/1', '/2', '/3 without META']);
+        var commit = store.row(hash(1), '*');
+        assert.strictEqual(commit.status, 'failed');
+        assert.strictEqual(commit.targets, 3);
+        assert.deepStrictEqual(commit.sources, {
+            Lib: {status: 'failed', failedIn: 1, of: 2, broken: 2},
+            Metamodel: {status: 'passed', failedIn: 0, of: 2, broken: 0},
+            Project: {status: 'passed', failedIn: 0, of: 1, broken: 0}
+        });
+        assert.strictEqual(store.row(hash(1), '/3').name, 'C');
+    });
+
+    it('says so when no rule set is written for any element', async function () {
+        var store = memoryStore(), webgme = fakeWebgme({}), service;
+        webgme.list = [];
+        service = createService({store: store, webgme: webgme, projects: PROJECTS});
+        await withServer(service, function (post) { return post('/webhook', commitEvent(hash(1))); });
+        assert.strictEqual(store.row(hash(1), '*').status, 'error');
+        assert.ok(/No rule set/.test(store.row(hash(1), '*').error));
+    });
+
     it('serves the page with the words the editor uses', async function () {
-        var service = createService({store: memoryStore(), webgme: fakeWebgme({}), checks: [CHECK]});
+        var service = createService({store: memoryStore(), webgme: fakeWebgme({}), projects: PROJECTS});
         var server = await new Promise(function (resolve) {
             var started = service.app.listen(0, '127.0.0.1', function () { resolve(started); });
         });

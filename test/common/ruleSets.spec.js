@@ -95,4 +95,40 @@ describe('rule sets of libraries', function () {
             ruleSets.theoryFor(Object.assign({}, theory, {reads: ['Hazard']}), 'ALC.SEAM', keys);
         }, /The theory Runs does not fit the library ALC\.SEAM: it names the concept Hazard/);
     });
+    it('names the concepts that have rule sets, and whose sets they are', function () {
+        var seam = 'constraintset GsnRules for GSN_Model\nconstraint A [error]\ntrue\n' +
+            'constraintset Everywhere for ROOT\nconstraint B [error]\ntrue\n';
+        var alc = 'constraintset Hazards for Modeling\nconstraint C [error]\ntrue\n' +
+            'constraintset More for GSN_Model\nconstraint D [error]\ntrue\n';
+        assert.deepStrictEqual(ruleSets.targetTypes('constraintset Own for Modeling\nconstraint E [error]\ntrue\n', '',
+            [{library: 'ALC.SEAM', text: seam}, {library: 'ALC', text: alc}, {library: 'Empty', text: ''}], concepts),
+        {GSN_Model: ['ALC.SEAM', 'ALC'], Modeling: ['Project', 'ALC']});
+        // The project's set for ROOT names no concept; nor does an empty one.
+        assert.deepStrictEqual(ruleSets.targetTypes('constraint E [error]\ntrue\n', 'ROOT', [], concepts), {});
+        assert.deepStrictEqual(ruleSets.targetTypes('', 'Modeling', [], concepts), {});
+    });
+
+    it('splits a result by where its rules came from', function () {
+        var evidence = {
+            status: 'failed',
+            librarySets: [{library: 'ALC.SEAM', rules: [{name: 'A', as: 'SEAM__A'}, {name: 'B', as: 'SEAM__B'}]},
+                {library: 'ALC', rules: [{name: 'C', as: 'ALC__C'}]}],
+            theorems: [
+                {name: 'SEAM__A_holds', kind: 'constraint', status: 'failed', brokenBy: [{id: '/1'}, {id: '/2'}]},
+                {name: 'SEAM__B_holds', kind: 'constraint', status: 'proved'},
+                {name: 'ALC__C_holds', kind: 'constraint', status: 'proved'},
+                {name: 'Mine_holds', kind: 'constraint', status: 'not-shown'},
+                {name: '_X_child_type_holds', kind: 'meta', status: 'proved'},
+                {name: '_ptr_faithful_0', kind: 'generator', status: 'proved'}
+            ]
+        };
+        assert.deepStrictEqual(ruleSets.bySource(evidence), {
+            'ALC.SEAM': {status: 'failed', broken: 2, rules: 2},
+            ALC: {status: 'passed', broken: 0, rules: 1},
+            Project: {status: 'error', broken: 0, rules: 1},
+            Metamodel: {status: 'passed', broken: 0, rules: 1}
+        });
+        evidence.theorems[5].status = 'failed';
+        assert.ok(Object.values(ruleSets.bySource(evidence)).every(function (entry) { return entry.status === 'error'; }));
+    });
 });

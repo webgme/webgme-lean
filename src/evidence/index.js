@@ -1,25 +1,20 @@
 'use strict';
 
 const fs = require('fs');
-const path = require('path');
 const {createClient} = require('./webgme');
 const {createService} = require('./service');
 const {openStore} = require('./store');
 
 /**
- * Read a settings file. Each check names a constraint file; its concept is taken from the file's
- * `constraintset <Name> for <Concept>` line. File names are relative to the settings file.
+ * Read a settings file: {port, webgmeUrl, mongoUri, projects: [{projectId, branch?, constraintsOnly?}], pageUrl?, notify?}.
+ * Which elements are checked comes from the model: every element that a rule set of the project or of one of its
+ * libraries is written for.
  */
 function readSettings(file) {
     const settings = JSON.parse(fs.readFileSync(file, 'utf8'));
-    settings.checks = settings.checks.map(check => {
-        const text = fs.readFileSync(path.resolve(path.dirname(file), check.constraints), 'utf8');
-        const scope = /^\s*constraintset\s+\S+\s+for\s+(«[^»\n]*»|\S+)/m.exec(text);
-        if (!scope) {
-            throw new Error(check.constraints + ' has no "constraintset <Name> for <Concept>" line.');
-        }
-        return Object.assign({}, check, {text: text, scope: scope[1].replace(/^«|»$/g, '')});
-    });
+    if (!Array.isArray(settings.projects) || !settings.projects.every(project => typeof project.projectId === 'string')) {
+        throw new Error(file + ' needs "projects": [{"projectId": "owner+name"}, ...].');
+    }
     return settings;
 }
 
@@ -28,7 +23,7 @@ async function start(settingsFile) {
     const log = line => console.log(new Date().toISOString() + ' ' + line);
     const store = await openStore(settings.mongoUri);
     const service = createService({
-        store: store, webgme: createClient(settings.webgmeUrl), checks: settings.checks,
+        store: store, webgme: createClient(settings.webgmeUrl), projects: settings.projects,
         webgmeUrl: settings.webgmeUrl, pageUrl: settings.pageUrl, notify: settings.notify, log: log
     });
     // Local only: the service has no login. The WebGME server passes its page on at /evidence.

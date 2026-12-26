@@ -751,9 +751,54 @@ define([
         return result;
     }
 
+    /**
+     * listTargets: the elements of the project, outside its libraries, that some rule set is written for (the project's
+     * own or a library's), each with the sources of those sets. The evidence service checks each of them on every commit.
+     * Reported as one message, 'Targets: ' followed by JSON [{node, name, type, sources}].
+     */
+    CheckWithLean.prototype._listTargets = function (callback) {
+        var self = this;
+        var core = self.core;
+        var stored = constraintCheck.readStored(core.getRegistry(self.rootNode, 'constraints'));
+        var language;
+        var types;
+        try {
+            language = metaLanguage.buildLanguage(core, self.rootNode);
+            types = ruleSets.targetTypes(stored.text, stored.scope, librarySets(core, self.rootNode), language.concepts);
+        } catch (err) {
+            callback(err, self.result);
+            return;
+        }
+        core.loadSubTree(self.rootNode, function (err, nodes) {
+            if (err) {
+                callback(err, self.result);
+                return;
+            }
+            var targets = [];
+            nodes.forEach(function (node) {
+                var meta = core.getMetaType(node);
+                var concept = meta && language.concepts[core.getPath(meta)];
+                if (!concept || !types[concept.key] || core.isMetaNode(node) || core.isLibraryElement(node) ||
+                    core.isLibraryRoot(node)) {
+                    return;
+                }
+                targets.push({node: core.getPath(node), name: core.getAttribute(node, 'name') || '', type: concept.key,
+                    sources: types[concept.key]});
+            });
+            targets.sort(function (a, b) { return a.node < b.node ? -1 : a.node > b.node ? 1 : 0; });
+            self.createMessage(self.rootNode, 'Targets: ' + JSON.stringify(targets), 'info');
+            self.result.setSuccess(true);
+            callback(null, self.result);
+        });
+    };
+
     CheckWithLean.prototype._check = function (callback) {
         var self = this;
         var config = self.getCurrentConfig();
+        if (config.listTargets) {
+            self._listTargets(callback);
+            return;
+        }
         var stored = constraintCheck.readStored(self.core.getRegistry(self.rootNode, 'constraints'));
         var scope = config.scope || stored.scope || constraintCheck.DEFAULT_SCOPE;
         var text = constraintCheck.ensureHeader(config.text || stored.text, scope);
