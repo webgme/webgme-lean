@@ -87,7 +87,8 @@ describe('always(...) (docs/always.md)', function () {
             rule('BelowTop', 'forall x in Tank: always abs(x.h) <= x.top') + rule('Some', 'forall x in Tank where x.name == "a": always abs(x.h) <= 0.1') +
             rule('Named', 'forall x in Tank: x.name != ""'), {a: [0.1, 0.5], b: [2, 0]});
         assert.deepStrictEqual(found.labels, ['Dry: Always holds', 'Low: Not shown', 'BelowTop: Always holds', 'Some: Always holds', 'Named: Holds'], found.log);
-        assert.deepStrictEqual(found.items[1].brokenBy, [{id: '/1/b', name: 'b'}]);
+        assert.deepStrictEqual(found.items[1].brokenBy.map(function (node) { return [node.id, node.name, node.place, node.parent]; }),
+            [['/1/b', 'b', 'b', '/1']]);
         assert.ok(/not say that the rule is broken.*fuller than that/.test(found.items[1].detail), found.items[1].detail);
         assert.strictEqual(found.results.status, 'failed');
         assert.ok(found.diagnosis.failures.some(function (failure) { return /^Not shown: Low\./.test(failure.detail); }), JSON.stringify(found.diagnosis));

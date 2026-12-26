@@ -33,3 +33,17 @@ tr.linked td { background: #eef4fa; }
 #detail details { border-bottom: 1px solid var(--line); padding: 6px 0; }
 #detail summary { cursor: pointer; }
 .target-body { padding: 4px 0 4px 18px; }
+
+a.show {
+    font-size: 0.85em;
+    margin-left: 0.4em;
+}
+
+details.meaning > summary {
+    color: #555;
+    font-size: 0.9em;
+}
+
+details.meaning p {
+    margin: 0.3em 0 0.3em 1em;
+}

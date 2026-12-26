@@ -75,7 +75,10 @@ First release, to become 0.1.0.
   that a rule set of the project or of one of its libraries is written for (CheckWithLean's new `listTargets`), and its page
   has one column per source of rules: the project, each library, the metamodel. It tells the editors that have the project
   open when a commit's evidence is ready ("Commit abc1234: evidence is ready", a link to the page), through WebGME's
-  `POST .../notification` (webgme/webgme-engine#392, webgme/webgme#1821).
+  `POST .../notification` (webgme/webgme-engine#392, webgme/webgme#1821). The page names elements by where they sit in
+  the project (`ALC / Assurance / BlueROV AC`), each with a link that opens it in the editor; node paths are not shown.
+- Broken-by lists carry each element's GUID and its place by names; plugin messages say "Broken by: Goals / G1" instead of
+  giving node paths.
 
 ### Changed
 

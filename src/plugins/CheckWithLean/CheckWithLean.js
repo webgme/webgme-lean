@@ -775,6 +775,17 @@ define([
                 return;
             }
             var targets = [];
+            var nameCount = {};
+            nodes.forEach(function (node) {
+                var key = core.getParent(node) ? core.getPath(core.getParent(node)) + '\n' + core.getAttribute(node, 'name') : '';
+                nameCount[key] = (nameCount[key] || 0) + 1;
+            });
+            // A name that siblings share gets the start of the GUID: "Goal (a22708f8)".
+            function placeLabel(at) {
+                var name = core.getAttribute(at, 'name') || '(unnamed ' + core.getAttribute(core.getMetaType(at) || at, 'name') + ')';
+                var key = core.getPath(core.getParent(at)) + '\n' + core.getAttribute(at, 'name');
+                return nameCount[key] > 1 ? name + ' (' + core.getGuid(at).slice(0, 8) + ')' : name;
+            }
             nodes.forEach(function (node) {
                 var meta = core.getMetaType(node);
                 var concept = meta && language.concepts[core.getPath(meta)];
@@ -782,8 +793,14 @@ define([
                     core.isLibraryRoot(node)) {
                     return;
                 }
+                // Where it sits in the project by the names a user sees; the paths are for links only.
+                var names = [];
+                for (var at = node; at && core.getParent(at); at = core.getParent(at)) {
+                    names.unshift(placeLabel(at));
+                }
                 targets.push({node: core.getPath(node), name: core.getAttribute(node, 'name') || '', type: concept.key,
-                    sources: types[concept.key]});
+                    sources: types[concept.key], guid: core.getGuid(node), place: names.join(' / '),
+                    parent: core.getPath(core.getParent(node))});
             });
             targets.sort(function (a, b) { return a.node < b.node ? -1 : a.node > b.node ? 1 : 0; });
             self.createMessage(self.rootNode, 'Targets: ' + JSON.stringify(targets), 'info');

@@ -46,8 +46,12 @@ computes the list from the same collection and condition as the theorem, and the
 
 The page has one column per source: *Project*, *Library &lt;name&gt;* for each library, and *Metamodel*. A cell
 says whether that source's rules hold on all the elements it was checked on, or on how many they are broken;
-clicking it lists the elements, broken ones first, each with its rules. The page shows each rule with the labels from [lean-encoding.md](lean-encoding.md#what-a-result-says), and under it
-what the rule means for every model. A theorem is `proved` only if Lean finished and no generated definition is broken. A run that was
+clicking it lists the elements, broken ones first, each with its rules. The page shows each rule with the labels from [lean-encoding.md](lean-encoding.md#what-a-result-says), and under it,
+folded, what the rule means for every model: the sentences of the theorems that the generator writes for each rule form
+(such as `supported`) and Lean proves with the rule, for any model, not only this one. Elements are named by where they
+sit in the project, by names (`ALC / Assurance / BlueROV AC`; the places of broken elements are counted from the checked
+element). Each has a *show in WebGME* link that opens the editor at that commit on its parent with it selected; node
+paths appear only in these links. A theorem is `proved` only if Lean finished and no generated definition is broken. A run that was
 stopped, or whose record is about another commit or input, is shown as an error and is not stored.
 
 ## Telling the user

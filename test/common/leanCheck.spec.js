@@ -375,14 +375,32 @@ describe('leanCheck', function () {
             'unique(Item, name) and (forall i in Item: i.name != "")'
         ].join('\n')).then(function (result) {
             assert.deepStrictEqual(result.theorems.map(function (theorem) {
-                return [theorem.name, theorem.status, theorem.brokenBy];
+                return [theorem.name, theorem.status, theorem.brokenBy && theorem.brokenBy.map(function (node) {
+                    return {id: node.id, name: node.name, place: node.place};
+                })];
             }), [
-                ['NotItem1_holds', 'failed', [{id: '/item1', name: 'item1'}]],
-                ['OnlyWhenItem0_holds', 'failed', [{id: '/item0', name: 'item0'}]],
+                ['NotItem1_holds', 'failed', [{id: '/item1', name: 'item1', place: 'item1'}]],
+                ['OnlyWhenItem0_holds', 'failed', [{id: '/item0', name: 'item0', place: 'item0'}]],
                 ['Names_holds', 'proved', undefined]
             ]);
-            assert.match(result.diagnosis.failures[0].detail, /Broken by: item1 \(\/item1\)\.$/);
+            assert.match(result.diagnosis.failures[0].detail, /Broken by: item1\.$/);
             assert.strictEqual(/_offending/.test(result.theorems[0].message), false);
+        });
+    });
+
+    it('tells apart elements whose siblings have the same name by the start of their GUID', function () {
+        var text = 'constraintset D for Box\nconstraint Named [error]\nforall i in Item: i.name == "nobody"';
+        var program = programFor(2, text);
+        return runLean(program.source).then(function (run) {
+            var nodes = guids.fill({nodes: box(2)}).nodes;
+            nodes.slice(1).forEach(function (node) { node.name = 'same'; });
+            var theorem = leanCheck.theoremResults({source: program.source, log: run.output, text: text, nodes: nodes,
+                rootId: '/box', exitCode: run.code, finished: true, ok: run.code === 0}).theorems.filter(function (item) {
+                return item.kind === 'constraint';
+            })[0];
+            assert.deepStrictEqual(theorem.brokenBy.map(function (node) { return [node.place, node.parent]; }), nodes.slice(1).map(function (node) {
+                return ['same (' + node.guid.slice(0, 8) + ')', '/box'];
+            }));
         });
     });
 

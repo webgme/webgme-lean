@@ -94,8 +94,18 @@ function drawHistory() {
 
 const MARKS = {holds: ['✓ ', 'proved'], broken: ['✗ ', 'failed'], invalid: ['! ', 'failed'], 'not-shown': ['? ', 'queued'], 'no-verdict': ['? ', 'queued']};
 
+// Opens the editor at this commit on the element's parent, with the element selected. Paths go only into the link;
+// the page shows where an element is by names.
+function showLink(commitHash, node) {
+    if (!node.parent) {
+        return null;
+    }
+    const query = new URLSearchParams({project: projectId(), commit: commitHash, node: node.parent, selection: node.id});
+    return el('a', {href: webgmeUrl + '/?' + query, target: '_blank', rel: 'noopener', class: 'show'}, 'show in WebGME');
+}
+
 // One rule: what it says about this model, and under it what it means for every model.
-function constraintRow(item) {
+function constraintRow(item, commitHash) {
     const [mark, tone] = MARKS[item.verdict];
     return el('div', {class: 'rule'}, el('div', {class: tone}, mark + item.name + ': ' + item.label),
         item.rule ? el('code', {}, item.rule) : null,
@@ -103,27 +113,30 @@ function constraintRow(item) {
         item.brokenBy.length ? el('details', item.brokenBy.length <= 5 ? {open: ''} : {},
             el('summary', {}, 'Where'),
             el('ul', {}, ...item.brokenBy.map(node =>
-                el('li', {}, (node.name || 'unnamed') + ' ', el('code', {}, node.id))))) : null,
-        ...item.meanings.map(meaning => el('div', {}, el('b', {}, 'In every model: '), meaning)),
+                el('li', {}, (node.place || node.name || 'unnamed') + ' ', showLink(commitHash, node))))) : null,
+        // Each rule form comes with theorems about every model, proved once by Lean with the rule (docs/evidence-store.md).
+        item.meanings.length ? el('details', {class: 'meaning'},
+            el('summary', {}, 'What this rule means, proved for every model'),
+            ...item.meanings.map(meaning => el('p', {}, meaning))) : null,
         item.toolError ? el('div', {class: 'queued'}, item.toolError) : null);
 }
 
-function metaFailures(theorems) {
+function metaFailures(theorems, element) {
     const groups = new Map();
     theorems.filter(item => item.kind === 'meta' && item.status === 'failed').forEach(item => {
-        groups.set(item.statement, (groups.get(item.statement) || []).concat(item.node));
+        groups.set(item.statement, (groups.get(item.statement) || []).concat(item.place || element));
     });
-    return [...groups].map(([statement, nodes]) => el('details', {},
-        el('summary', {class: 'failed'}, statement + ' (' + nodes.length + ')'),
-        el('pre', {}, nodes.join('\n'))));
+    return [...groups].map(([statement, places]) => el('details', {},
+        el('summary', {class: 'failed'}, statement + ' (' + places.length + ')'),
+        el('ul', {}, ...places.map(place => el('li', {}, place)))));
 }
 
 // The rules of one source in one element's proof.
-function rulesOf(proof, source) {
+function rulesOf(proof, source, commitHash, element) {
     if (source === METAMODEL) {
         const meta = proof.theorems.filter(item => item.kind === 'meta');
         return [el('div', {class: 'quiet'}, meta.filter(item => item.status === 'proved').length + ' of ' + meta.length +
-            ' metamodel rules hold'), ...metaFailures(proof.theorems)];
+            ' metamodel rules hold'), ...metaFailures(proof.theorems, element)];
     }
     const byLibrary = {};
     const original = {};
@@ -134,7 +147,7 @@ function rulesOf(proof, source) {
     // Under the library's own column its rules go by the names the library gave them.
     return leanVerdicts.ofEvidence(proof)
         .filter(item => (byLibrary[item.name] || PROJECT) === source)
-        .map(item => constraintRow(Object.assign({}, item, {name: original[item.name] || item.name})));
+        .map(item => constraintRow(Object.assign({}, item, {name: original[item.name] || item.name}), commitHash));
 }
 
 const WORDS = {passed: '✓ Holds', failed: '✗ Broken', error: '! No verdict', checking: '… Checking'};
@@ -170,8 +183,9 @@ async function drawDetail() {
                 const body = el('div', {class: 'target-body'});
                 const details = el('details', mine.status === 'passed' ? {} : {open: ''},
                     el('summary', {}, el('span', {class: mine.status}, WORDS[mine.status] || mine.status),
-                        ' ' + (item.name || 'unnamed') + ' ', el('code', {}, item.node),
-                        el('span', {class: 'quiet'}, ' ' + item.type + (item.reused ? ' · earlier result reused' : ''))),
+                        ' ' + (item.place || item.name || 'unnamed'),
+                        el('span', {class: 'quiet'}, ' ' + item.type + (item.reused ? ' · earlier result reused' : '')), ' ',
+                        showLink(commit.hash, {id: item.node, parent: item.parent})),
                     body);
                 const fill = async () => {
                     if (body.dataset.filled) {
@@ -183,7 +197,7 @@ async function drawDetail() {
                         return;
                     }
                     const proof = await getJson('api/proofs/' + item.inputHash);
-                    body.append(...rulesOf(proof, source),
+                    body.append(...rulesOf(proof, source, commit.hash, item.name || 'unnamed'),
                         el('div', {class: 'quiet'}, 'Lean input ', el('code', {}, proof._id.slice(0, 12)), ', first checked ' +
                             new Date(proof.startedAt).toLocaleString() + ' in ' + proof.seconds.toFixed(1) + ' s · ',
                         el('a', {href: webgmeUrl + '/rest/blob/download/' + proof.artifact}, 'Lean files')));

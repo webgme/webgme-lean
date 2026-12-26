@@ -4417,7 +4417,34 @@
 
     // The element ids printed for a constraint (see offenders), as nodes.
     // Lean prints the GUIDs of the elements that break a rule; the nodes say whose they are.
-    function offendingNodes(logText, constraintName, nodes) {
+    // Where a node sits under the checked element, by the names a user sees ("Goals / G1"), and its parent's
+    // path, to open the parent in the editor with the node selected. Paths are for links, not for reading.
+    // A name that siblings share gets the start of the GUID: "Goal (a22708f8)".
+    function placeFinder(nodes, rootId) {
+        var byId = {};
+        var parent = {};
+        (nodes || []).forEach(function (node) {
+            byId[node.id] = node;
+            (node.children || []).forEach(function (child) {
+                parent[child] = node.id;
+            });
+        });
+        function label(node) {
+            var name = node.name || '(unnamed ' + (node.metaType || 'element') + ')';
+            var siblings = parent[node.id] && byId[parent[node.id]] ? byId[parent[node.id]].children : [];
+            var same = siblings.filter(function (sibling) { return byId[sibling] && byId[sibling].name === node.name; });
+            return same.length > 1 && node.guid ? name + ' (' + node.guid.slice(0, 8) + ')' : name;
+        }
+        return function (id) {
+            var names = [];
+            for (var at = id; at && at !== rootId && byId[at]; at = parent[at]) {
+                names.unshift(label(byId[at]));
+            }
+            return {place: names.join(' / '), parent: parent[id] || ''};
+        };
+    }
+
+    function offendingNodes(logText, constraintName, nodes, rootId) {
         var ids = {};
         String(logText || '').split(/\r?\n/).forEach(function (line) {
             var words = line.trim().split(' ');
@@ -4427,10 +4454,12 @@
                 });
             }
         });
+        var placeOf = placeFinder(nodes, rootId);
         return (nodes || []).filter(function (node) {
             return node.guid && ids[guidHex(node.guid)];
         }).map(function (node) {
-            return {id: node.id, name: node.name || ''};
+            var at = placeOf(node.id);
+            return {id: node.id, guid: node.guid, name: node.name || '', place: at.place, parent: at.parent};
         });
     }
 
@@ -4439,7 +4468,7 @@
             return '';
         }
         return '. Broken by: ' + found.slice(0, OFFENDING_SHOWN).map(function (node) {
-            return (node.name || 'unnamed') + ' (' + node.id + ')';
+            return node.place || node.name || 'unnamed';
         }).join(', ') + (found.length > OFFENDING_SHOWN
             ? ' and ' + (found.length - OFFENDING_SHOWN) + ' more' : '') + '.';
     }
@@ -4631,7 +4660,7 @@
                     body: section.lines.join(' '),
                     detail: section.name + ' does not hold.' +
                         (section.lines.length ? ' ' + section.lines.join(' ') : '') +
-                        offendingText(offendingNodes(options && options.log, section.name, nodes))
+                        offendingText(offendingNodes(options && options.log, section.name, nodes, rootId))
                 };
             }
             Object.keys(byName).forEach(function (candidate) {
@@ -4765,7 +4794,7 @@
             theorem.status = refuted.length && theorem.status !== 'unknown' ? 'not-shown' : 'unknown';
             theorem.message = refuted.map(function (need) { return need.text; }).join(' ') || 'Lean did not settle what the rule rests on.';
             theorem.unshownAt = refuted.some(function (need) { return need.where; }) ?
-                offendingNodes(options.log, rule.constraint, options.nodes) : [];
+                offendingNodes(options.log, rule.constraint, options.nodes, options.rootId) : [];
         });
     }
 
@@ -4780,6 +4809,7 @@
         var broken = options.finished && !/maximum number of errors \(/.test(options.log || '') ? '' :
             'Lean did not finish checking the model.';
         var theorems;
+        var placeOf = placeFinder(options.nodes, options.rootId);
         (options.nodes || []).forEach(function (node) {
             byTerm[nodeTerm(node, options.rootId)] = node;
             if (node.metaType) {
@@ -4847,7 +4877,7 @@
                 result.kind = 'constraint';
                 result.statement = section.lines.join(' ');
                 if (result.status === 'failed') {
-                    result.brokenBy = offendingNodes(options.log, section.name, options.nodes);
+                    result.brokenBy = offendingNodes(options.log, section.name, options.nodes, options.rootId);
                 }
                 return result;
             }
@@ -4858,6 +4888,7 @@
                 }
             });
             result.node = term ? byTerm[term].id : options.rootId;
+            result.place = placeOf(result.node).place;
             if (result.status === 'failed') {
                 result.statement = metaDetail(term ? stem.slice(0, -(term.length + 1)) : stem,
                     (term && byTerm[term].name) || 'The model', Object.keys(concepts));

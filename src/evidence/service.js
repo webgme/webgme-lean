@@ -57,6 +57,7 @@ function createService(options) {
             constraintsOnly: (project.constraintsOnly || []).includes(target.type)
         };
         await record({status: 'checking', queuedAt: new Date(), name: target.name, type: target.type, rules: target.sources,
+            guid: target.guid || '', place: target.place || target.name, parent: target.parent || '',
             inputHash: null, reused: false, error: '', sources: {}});
         try {
             const inputHash = await webgme.inputHash(projectId, commitHash, check);
@@ -242,7 +243,7 @@ function createService(options) {
         }
         const commitHash = String(req.query.commit || '');
         res.json((await store.ofCommit(projectId, commitHash)).filter(row => row.checkId !== COMMIT).map(row => ({
-            node: row.checkId, name: row.name, type: row.type, rules: row.rules || [], status: row.status,
+            node: row.checkId, name: row.name, place: row.place || row.name, parent: row.parent || '', guid: row.guid || '', type: row.type, rules: row.rules || [], status: row.status,
             inputHash: row.inputHash, reused: row.reused, sources: row.sources || {}, error: row.error || ''
         })).sort((a, b) => (a.node < b.node ? -1 : a.node > b.node ? 1 : 0)));
     }));
