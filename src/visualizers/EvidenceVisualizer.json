@@ -1,8 +1,0 @@
-[
-  {
-    "id": "LeanEvidence",
-    "title": "Evidence",
-    "panel": "panels/LeanEvidence/LeanEvidencePanel",
-    "DEBUG_ONLY": false
-  }
-]

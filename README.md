@@ -138,7 +138,7 @@ The rules are stored in the project, as the registry item `constraints` of its r
 | `src/plugins/CheckWithLean` | The check, from model to result |
 | `src/plugins/ValidateConstraints` | Checks only that the rules are well formed |
 | `src/plugins/GenerateConstraintLanguage` | Writes the concepts of a metamodel to a JSON file |
-| `src/visualizers/panels`, `src/visualizers/widgets` | The ConstraintManager and Evidence tabs |
+| `src/visualizers/panels`, `src/visualizers/widgets` | The ConstraintManager tab |
 | `src/common` | Reading the metamodel, parsing rules, generating Lean, running Lean, the words for results |
 | `src/routers/leanllm`, `src/nl`, `src/mcp` | Drafting rules with a language model |
 | `src/evidence`, `src/routers/evidence` | Evidence for each commit |

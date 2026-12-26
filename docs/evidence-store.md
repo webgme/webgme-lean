@@ -44,14 +44,12 @@ stopped, or whose record is about another commit or input, is shown as an error 
 An app needs MongoDB for WebGME's projects **and** users (`gmeauth.js`, not `memorygmeauth.js`), because
 WebGME looks up webhook addresses there. nfm2027-bluerov is the example:
 
-- `config/config.evidence.js`: the webhook, the page at `/evidence`, the *Evidence* visualizer;
+- `config/config.evidence.js`: the webhook and the page at `/evidence`;
 - `config/evidence.json`: addresses, and which constraint file is checked on which node;
 - `evidence.js`: starts the service.
 
 New projects get the webhook when they are created. For an existing project, add it with
 `PUT /api/projects/<owner>/<name>/hooks/evidence`.
-
-A node that has a `validVisualizers` list shows the *Evidence* tab only if `LeanEvidence` is on it.
 
 ## Limits
 
