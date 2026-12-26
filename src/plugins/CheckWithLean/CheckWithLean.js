@@ -20,6 +20,7 @@ define([
     'webgme-lean/theories',
     'webgme-lean/rawProject',
     'webgme-lean/projectStructure',
+    'webgme-lean/ruleSets',
     'common/storage/util',
     'fs',
     'path'
@@ -35,6 +36,7 @@ define([
     theories,
     rawProject,
     projectStructure,
+    ruleSets,
     storageUtils,
     fs,
     path
@@ -714,6 +716,41 @@ define([
         });
     };
 
+    /** The rule sets kept on the roots of the project's libraries, by the library's full name (docs/libraries.md). */
+    function librarySets(core, rootNode) {
+        return core.getLibraryNames(rootNode).sort().map(function (name) {
+            var libraryRoot = core.getLibraryRoot(rootNode, name);
+            return {library: name, text: libraryRoot ?
+                constraintCheck.readStored(core.getRegistry(libraryRoot, 'constraints')).text : ''};
+        }).filter(function (set) {
+            return set.text && set.text.trim();
+        });
+    }
+
+    /**
+     * The theories named in the joined rule set. Those that a library's rules name are looked for first in the folder of
+     * the library's name (theories/<library>/), then where any theory is; each gets the project's keys for its concepts,
+     * or an error says that it does not fit the library (docs/libraries.md).
+     */
+    function libraryTheories(found, joined) {
+        var result = Object.assign({}, found);
+        (joined && joined.included || []).forEach(function (set) {
+            if (!set.uses.length) {
+                return;
+            }
+            var own = theories.forText(set.uses.map(function (name) { return 'uses ' + name; }).join('\n'),
+                set.library.split('.').pop());
+            set.uses.forEach(function (name) {
+                var theory = own[name] || found[name];
+                if (theory && !(result[name] && result[name].library)) {
+                    result[name] = Object.assign(ruleSets.theoryFor(theory, set.library, joined.keys[set.library]),
+                        {library: set.library});
+                }
+            });
+        });
+        return result;
+    }
+
     CheckWithLean.prototype._check = function (callback) {
         var self = this;
         var config = self.getCurrentConfig();
@@ -737,6 +774,7 @@ define([
             var buildOptions;
             var rootPath;
             var rootRecord;
+            var joined;
 
             var keys = {};
 
@@ -781,10 +819,23 @@ define([
                 callback(new Error('Choose a model to check: an element that is an instance of a concept. The root of a project usually is not.'), self.result);
                 return;
             }
-            if (scope !== constraintCheck.DEFAULT_SCOPE && modelType !== scope) {
-                callback(new Error('Choose a direct instance of ' + scope + '.'), self.result);
+            // The rule sets of the libraries whose scope is this model join the project's own (docs/libraries.md).
+            try {
+                joined = ruleSets.join(text, config.libraryRules === false ? [] : librarySets(self.core, self.rootNode),
+                    language.concepts, modelType);
+            } catch (joinErr) {
+                callback(joinErr, self.result);
                 return;
             }
+            if (!joined.own && !joined.included.length) {
+                callback(new Error('Choose a direct instance of ' + [scope].concat(joined.skipped.map(function (set) {
+                    return set.scope;
+                })).filter(function (name, index, list) {
+                    return name !== constraintCheck.DEFAULT_SCOPE && list.indexOf(name) === index;
+                }).join(' or ') + '.'), self.result);
+                return;
+            }
+            text = joined.text;
             if (!fs.existsSync(path.join(leanDir, 'lean-toolchain'))) {
                 callback(new Error('No Lean project found. Set WEBGME_LEAN_DIR, or run lake update in lean/.'), self.result);
                 return;
@@ -813,7 +864,7 @@ define([
                         nodes: described,
                         guids: structure.guids,
                         text: text,
-                        theories: theories.forText(text, self.projectKind),
+                        theories: libraryTheories(theories.forText(text, self.projectKind), joined),
                         constraintsOnly: !!config.constraintsOnly,
                         types: indexTypes(dsl.typeDefinitions)
                     };
@@ -986,6 +1037,10 @@ define([
                         nodeName: rootRecord.name,
                         scope: modelType,
                         constraintSet: (/^\s*constraintset\s+(\S+)/m.exec(text) || [])[1] || '',
+                        // The rule sets of libraries in the check, with the names their rules have (docs/libraries.md).
+                        librarySets: joined.included.map(function (set) {
+                            return {library: set.library, rules: set.rules, uses: set.uses};
+                        }),
                         inputHash: key.hash,
                         inputs: key.inputs,
                         status: results.status,

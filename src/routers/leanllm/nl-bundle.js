@@ -1760,6 +1760,7 @@ var require_constraintCheck = __commonJS({
       readStored,
       writeStored,
       parseText,
+      tokenize,
       checkText: checkText2,
       expandDefines,
       REPLACED,

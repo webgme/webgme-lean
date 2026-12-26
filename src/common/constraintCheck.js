@@ -726,6 +726,7 @@ var api = {
     readStored: readStored,
     writeStored: writeStored,
     parseText: parseText,
+    tokenize: tokenize,
     checkText: checkText,
     expandDefines: expandDefines,
     REPLACED: REPLACED,

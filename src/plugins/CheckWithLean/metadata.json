@@ -29,6 +29,14 @@
       "readOnly": false
     },
     {
+      "name": "libraryRules",
+      "displayName": "Include the rules of libraries",
+      "description": "Check the rules that the libraries of the project bring with them as well as the project's own, those whose scope is the checked model. Their names start with the library's name.",
+      "value": true,
+      "valueType": "boolean",
+      "readOnly": false
+    },
+    {
       "name": "constraintsOnly",
       "displayName": "Constraints only",
       "description": "Give Lean only the nodes the constraints can read, and leave out the META rules. For models too large to check as a whole.",

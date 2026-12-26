@@ -15,6 +15,10 @@ First release, to become 0.1.0.
 
 - Rules over the concepts of any WebGME metamodel, checked on a model by Lean. *Holds* and *Broken* are both proved, and a broken
   rule names the elements at fault.
+- Rules that travel with libraries ([docs/libraries.md](docs/libraries.md)): CheckWithLean also checks the rule sets kept on
+  the roots of the project's libraries, those for the checked model, with the project's concept keys and the library's name
+  in front of each rule. A library's theory is installed on the server under `theories/<Library>/`, and before Lean runs
+  the plugin checks that every concept the theory names is in the library. Option `libraryRules`, on by default.
 - For rules of four common shapes, a proved statement of what the rule means in every model.
 - `isSet(x->p)`: the pointer is set, to a target or to null. WebGME tells a null pointer from an unset one; the Lean model now
   records both (`_nullPointers`). `x->p == null` keeps its meaning, "has no target", for both.

@@ -57,6 +57,7 @@ proved. Every run record has the Lean files, so you can read them and run Lean o
 | --- | --- |
 | [Drafting](docs/drafting.md) | A language model writes a first version of a rule from plain English. Lean compiles every draft |
 | [Evidence for each commit](docs/evidence-store.md) | A service checks every commit and keeps the results |
+| [Rules from libraries](docs/libraries.md) | A library keeps its rules on its root; a project that imports it checks them too, with the same proofs, and adds only the rules that link its languages |
 | [Rules about behavior](docs/always.md) | `always`, `never`, `eventually` over the runs of a language: a start and a step for a statechart, or equations that an expert writes once (`always abs(c.v) <= 5`) |
 
 ## Try it
