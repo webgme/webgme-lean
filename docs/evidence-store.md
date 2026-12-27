@@ -67,8 +67,8 @@ guest: Commit aaf186a: evidence is ready
 
 Catching up on many commits therefore ends in one message, about the newest. `"notify": false` in the
 settings turns this off; `"pageUrl"` changes the address of the link (default `/evidence/`). The
-endpoint is new in webgme-engine (branch `feature/notification`); with an engine that does not have it
-the service logs `no notification` and goes on.
+endpoint is new in webgme-engine 2.35.0, and the clickable link in webgme 2.53.0's notification list; with an
+older engine the service logs `no notification` and goes on.
 
 ## Using it
 

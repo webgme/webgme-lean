@@ -10,6 +10,7 @@ First release, to become 0.1.0.
 ### Requirements
 
 - Node 22.12 or later, WebGME 2.50 or later, and Lean 4.37.0 through elan.
+- The evidence service's notifications need WebGME 2.53 (webgme-engine 2.35); with older versions it runs without them.
 
 ### Added
 
@@ -75,7 +76,7 @@ First release, to become 0.1.0.
   that a rule set of the project or of one of its libraries is written for (CheckWithLean's new `listTargets`), and its page
   has one column per source of rules: the project, each library, the metamodel. It tells the editors that have the project
   open when a commit's evidence is ready ("Commit abc1234: evidence is ready", a link to the page), through WebGME's
-  `POST .../notification` (webgme/webgme-engine#392, webgme/webgme#1821). The page names elements by where they sit in
+  `POST .../notification` (webgme-engine 2.35.0, webgme 2.53.0). The page names elements by where they sit in
   the project (`ALC / Assurance / BlueROV AC`), each with a link that opens it in the editor; node paths are not shown.
 - Run records can be rechecked without WebGME ([docs/rechecking.md](docs/rechecking.md)): their `recheck/` folder holds
   the Lean project as it ran, the claimed theorems and `recheck.sh`, which rebuilds the project and accepts a claim only
