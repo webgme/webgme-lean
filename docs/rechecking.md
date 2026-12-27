@@ -35,8 +35,12 @@ It prints one line per claim, `ok`, `NOT ACCEPTED` (with the axiom, `sorryAx` fo
 `NOT FOUND`, and ends with `N of M claims rechecked`. Exit code 0 means every claim was accepted, 1 means some were
 not, 2 means Lean is missing. Logs are in `out/`.
 
-For SignalFlow's tutorial rules (278 claims) it takes about 90 s in a fresh folder, including the build of the library.
-It takes about 30 s once `.lake` holds the build.
+How long it takes, on an AMD Ryzen 7 9800X3D:
+
+| Record | Claims | Fresh folder | With `.lake` built |
+| --- | --- | --- | --- |
+| SignalFlow, the tutorial's rules | 278 | not timed alone | 31 s |
+| BlueROV2, the whole safety argument (Assurance, rules from its libraries) | 1,526 | 69 s, 1.5 GB | 48 s |
 
 ## What the folder holds
 

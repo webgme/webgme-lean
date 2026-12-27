@@ -65,8 +65,9 @@ fi
 mkdir -p out
 # Each claim under each namespace, and bare: the names Lean does not know here are only errors in the log.
 prints=$(cut -f1 claims.tsv | while read -r claim; do
-    echo "#print axioms $claim"
-    while read -r ns; do echo "#print axioms $ns.$claim"; done < namespaces.txt
+    # Quoted, for names with dots in them (concepts such as ALC_EP_Meta.SEAM.Context).
+    echo "#print axioms «$claim»"
+    while read -r ns; do echo "#print axioms $ns.«$claim»"; done < namespaces.txt
 done)
 for module in $(cat modules.txt); do
     imports=$(sed -n 's/^import //p' "Generated/$module.lean" | tr '\\n' ' ')
@@ -86,7 +87,7 @@ awk -v namespaces="$(tr '\\n' ' ' < namespaces.txt)" '
         return name
     }
     function finish(text,    name, list, parts, i, a) {
-        name = text; sub(/^[^\\047]*\\047/, "", name); sub(/\\047.*/, "", name); name = strip(name)
+        name = text; sub(/^[^\\047]*\\047/, "", name); sub(/\\047.*/, "", name); gsub(/«|»/, "", name); name = strip(name)
         if (text ~ /does not depend on any axioms/) { seen[name] = 1; return }
         list = text; sub(/.*depends on axioms: *\\[/, "", list); sub(/\\].*/, "", list); gsub(/ /, "", list)
         split(list, parts, ",")

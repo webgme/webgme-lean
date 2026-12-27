@@ -42,4 +42,47 @@ describe('recheck', function () {
         assert.match(files['recheck/claims.tsv'], /^B_broken\tB is broken$/m);
         assert.match(files['recheck/README.md'], /guest\+Demo, commit #1, element Box/);
     });
+
+    // The script's reading of Lean's answers, with a stand-in for lake: names with dots come back quoted, a long axiom
+    // list wraps, a failed proof rests on sorryAx, and a theorem Lean does not know is not found.
+    it('accepts only claims that Lean prints with the standard axioms', function () {
+        var fs = require('fs'),
+            os = require('os'),
+            spawnSync = require('child_process').spawnSync;
+        var folder = fs.mkdtempSync(path.join(os.tmpdir(), 'webgme-lean-recheck-unit-'));
+        var bin = path.join(folder, 'bin');
+        fs.mkdirSync(path.join(folder, 'Generated'), {recursive: true});
+        fs.mkdirSync(bin);
+        fs.writeFileSync(path.join(folder, 'Generated', 'Verdict.lean'), 'import Generated.Constraints\n');
+        fs.writeFileSync(path.join(bin, 'lake'), [
+            '#!/usr/bin/env bash',
+            '[ "$1" = build ] && exit 0',
+            'echo "out/Verdict.lean:9:0: error(lean.unknownIdentifier): Unknown constant \\`Gone_holds\\`"',
+            'echo "\'Demo.«_A.B.C_child_type_n_1_holds»\' depends on axioms: [propext]"',
+            'echo "\'Demo.Long_holds\' depends on axioms: [propext,"',
+            'echo "  Classical.choice,"',
+            'echo "  Quot.sound]"',
+            'echo "\'Demo.Plain_holds\' does not depend on any axioms"',
+            'echo "\'Demo.Faked_broken\' depends on axioms: [propext, sorryAx]"',
+            'echo "\'Demo.Faked_broken\' depends on axioms: [sorryAx]"',
+            'exit 1'
+        ].join('\n'));
+        fs.chmodSync(path.join(bin, 'lake'), 0o755);
+        var bundle = recheck.files({leanDir: path.join(__dirname, '../../lean'), evidence: {}, namespaces: ['Demo'], modules: {}});
+        fs.writeFileSync(path.join(folder, 'recheck.sh'), bundle['recheck/recheck.sh']);
+        fs.writeFileSync(path.join(folder, 'modules.txt'), 'Verdict\n');
+        fs.writeFileSync(path.join(folder, 'namespaces.txt'), 'Demo\n');
+        fs.writeFileSync(path.join(folder, 'claims.tsv'), ['_A.B.C_child_type_n_1_holds\tmeta holds', 'Long_holds\tA holds',
+            'Plain_holds\tB holds', 'Faked_broken\tC is broken', 'Gone_holds\tD holds'].join('\n') + '\n');
+        var run = spawnSync('bash', ['recheck.sh'], {cwd: folder, encoding: 'utf8',
+            env: Object.assign({}, process.env, {PATH: bin + path.delimiter + process.env.PATH})});
+        fs.rmSync(folder, {recursive: true, force: true});
+        assert.strictEqual(run.status, 1, run.stdout + run.stderr);
+        assert.match(run.stdout, /^ok +_A\.B\.C_child_type_n_1_holds /m);
+        assert.match(run.stdout, /^ok +Long_holds /m);
+        assert.match(run.stdout, /^ok +Plain_holds /m);
+        assert.match(run.stdout, /^NOT ACCEPTED +Faked_broken +\(rests on sorryAx\)/m);
+        assert.match(run.stdout, /^NOT FOUND +Gone_holds /m);
+        assert.match(run.stdout, /3 of 5 claims rechecked/);
+    });
 });
