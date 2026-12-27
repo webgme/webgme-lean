@@ -57,6 +57,7 @@ proved. Every run record has the Lean files, so you can read them and run Lean o
 | --- | --- |
 | [Drafting](docs/drafting.md) | A language model writes a first version of a rule from plain English. Lean compiles every draft |
 | [Evidence for each commit](docs/evidence-store.md) | A service checks every commit and keeps the results |
+| [Rechecking without WebGME](docs/rechecking.md) | Every run record carries its Lean project and a script, so anyone can recheck its claims with Lean alone |
 | [Rules from libraries](docs/libraries.md) | A library keeps its rules on its root; a project that imports it checks them too, with the same proofs, and adds only the rules that link its languages |
 | [Rules about behavior](docs/always.md) | `always`, `never`, `eventually` over the runs of a language: a start and a step for a statechart, or equations that an expert writes once (`always abs(c.v) <= 5`) |
 
@@ -151,7 +152,7 @@ The rules are stored in the project, as the registry item `constraints` of its r
 | --- | --- |
 | Writing rules | [Tutorial](docs/constraint-tutorial.md), [naming](docs/naming.md), [rules about behavior](docs/always.md), [drafting](docs/drafting.md) |
 | Running a server | [Installing](docs/packaging.md), [evidence for each commit](docs/evidence-store.md), [changelog](CHANGELOG.md) |
-| Understanding the proofs | [Lean encoding](docs/lean-encoding.md), [checking the examples](docs/checking-examples.md), [incremental checking](docs/incremental-checking.md) |
+| Understanding the proofs | [Lean encoding](docs/lean-encoding.md), [rechecking a result](docs/rechecking.md), [checking the examples](docs/checking-examples.md), [incremental checking](docs/incremental-checking.md) |
 | Working on webgme-lean | [Releasing](docs/releasing.md), [an idea for checking model changes faster](docs/datalog-incrementality.md) |
 
 ## Development

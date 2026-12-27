@@ -77,6 +77,9 @@ First release, to become 0.1.0.
   open when a commit's evidence is ready ("Commit abc1234: evidence is ready", a link to the page), through WebGME's
   `POST .../notification` (webgme/webgme-engine#392, webgme/webgme#1821). The page names elements by where they sit in
   the project (`ALC / Assurance / BlueROV AC`), each with a link that opens it in the editor; node paths are not shown.
+- Run records can be rechecked without WebGME ([docs/rechecking.md](docs/rechecking.md)): their `recheck/` folder holds
+  the Lean project as it ran, the claimed theorems and `recheck.sh`, which rebuilds the project and accepts a claim only
+  if Lean knows the theorem and it rests on the standard axioms. The evidence page offers it as *Download for rechecking*.
 - Broken-by lists carry each element's GUID and its place by names; plugin messages say "Broken by: Goals / G1" instead of
   giving node paths.
 

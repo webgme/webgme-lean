@@ -90,6 +90,7 @@ New projects get the webhook when they are created. For an existing project, add
 - It calls WebGME without a token, so it works only when authentication is off.
 - WebGME sends each webhook once. When it starts, the service therefore looks through the last 100
   commits and queues those without evidence. Older ones can be checked from the API.
-- Results are only as trustworthy as the database: nothing is signed. To recheck one, run Lean on the
-  files in its run record.
+- Results are only as trustworthy as the database: nothing is signed. Anyone can recheck one with Lean alone:
+  *Download for rechecking* on the page gives its run record, whose `recheck/` folder rebuilds the Lean project
+  and checks every claimed theorem ([rechecking.md](rechecking.md)).
 - The path from the model to the Lean files is trusted, as for every check here.

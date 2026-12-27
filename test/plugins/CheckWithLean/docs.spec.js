@@ -119,6 +119,41 @@ describe('CheckWithLean on the rules in the documentation', function () {
         });
     });
 
+    // docs/rechecking.md: the run record, downloaded and unpacked anywhere, rechecks its claims with Lean alone, and a
+    // proof changed to sorry is caught.
+    it('gives a run record that anyone can recheck with Lean alone', async function () {
+        var os = require('os'),
+            AdmZip = require('adm-zip'),
+            spawnSync = require('child_process').spawnSync;
+        var text = fs.readFileSync(path.join(root, 'docs/constraint-tutorial.md'), 'utf8');
+        var rules = text.match(/```constraints\n[\s\S]*?```/g).map(function (block) {
+            return block.replace(/```(constraints)?/g, '').replace(/^constraintset .*$/m, '');
+        }).join('\n');
+        var result = await run(rules);
+        var zip = await fetch(server.getUrl() + '/rest/blob/download/' + result.artifacts[0]);
+        var folder = fs.mkdtempSync(path.join(os.tmpdir(), 'webgme-lean-recheck-'));
+        new AdmZip(Buffer.from(await zip.arrayBuffer())).extractAllTo(folder, true);
+        var bundle = path.join(folder, 'recheck');
+        var env = Object.assign({}, process.env);
+        delete env.WEBGME_LEAN_DIR;
+        var first = spawnSync('bash', ['recheck.sh'], {cwd: bundle, env: env, encoding: 'utf8', timeout: 600000});
+        var claims = fs.readFileSync(path.join(bundle, 'claims.tsv'), 'utf8').trim().split('\n');
+        assert.strictEqual(first.status, 0, first.stdout + first.stderr);
+        assert.match(first.stdout, new RegExp(claims.length + ' of ' + claims.length + ' claims rechecked'));
+        assert(claims.some(function (line) { return /_broken\t/.test(line); }), claims.join('\n'));
+        assert(claims.some(function (line) { return /_agrees\t/.test(line); }), claims.join('\n'));
+        // One proof replaced by sorry: that claim, and only claims resting on it, are no longer accepted.
+        var verdictFile = path.join(bundle, 'Generated', 'Verdict.lean');
+        var verdict = fs.readFileSync(verdictFile, 'utf8');
+        var broken = verdict.match(/^theorem (\S+_broken) : .* := by decide \+kernel$/m);
+        assert(broken, 'a broken rule in Verdict.lean');
+        fs.writeFileSync(verdictFile, verdict.replace(broken[0], broken[0].replace(/by decide \+kernel$/, 'by sorry')));
+        var second = spawnSync('bash', ['recheck.sh'], {cwd: bundle, env: env, encoding: 'utf8', timeout: 600000});
+        assert.strictEqual(second.status, 1, second.stdout + second.stderr);
+        assert.match(second.stdout, new RegExp('NOT ACCEPTED +' + broken[1] + ' +\\(rests on sorryAx\\)'));
+        fs.rmSync(folder, {recursive: true, force: true});
+    });
+
     // research/translation-check/plan.md, Task 4: the model is read a second time, from WebGME's export without its core, and
     // found the same; and giving Lean only the nodes the rules read ("Constraints only") changes no verdict.
     it('proves the project in shape, reads the model twice and finds the same, and Constraints only changes no verdict', async function () {

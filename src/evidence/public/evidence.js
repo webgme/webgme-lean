@@ -200,7 +200,10 @@ async function drawDetail() {
                     body.append(...rulesOf(proof, source, commit.hash, item.name || 'unnamed'),
                         el('div', {class: 'quiet'}, 'Lean input ', el('code', {}, proof._id.slice(0, 12)), ', first checked ' +
                             new Date(proof.startedAt).toLocaleString() + ' in ' + proof.seconds.toFixed(1) + ' s · ',
-                        el('a', {href: webgmeUrl + '/rest/blob/download/' + proof.artifact}, 'Lean files')));
+                        el('a', {href: webgmeUrl + '/rest/blob/download/' + proof.artifact}, proof.recheck ? 'Download for rechecking' : 'Lean files')),
+                    // The record holds the Lean project as it ran and a script that rechecks the claims (docs/rechecking.md).
+                    proof.recheck ? el('div', {class: 'quiet'}, 'To recheck without WebGME: unpack it and run ',
+                        el('code', {}, 'bash ' + proof.recheck), ' with Lean installed.') : null);
                 };
                 details.addEventListener('toggle', () => details.open && fill());
                 if (details.open) {

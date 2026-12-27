@@ -21,6 +21,7 @@ define([
     'webgme-lean/rawProject',
     'webgme-lean/projectStructure',
     'webgme-lean/ruleSets',
+    'webgme-lean/recheck',
     'common/storage/util',
     'fs',
     'path'
@@ -37,6 +38,7 @@ define([
     rawProject,
     projectStructure,
     ruleSets,
+    recheck,
     storageUtils,
     fs,
     path
@@ -1016,9 +1018,23 @@ define([
                     var files = runFiles(verdict);
                     files['results.json'] = JSON.stringify(results, null, 2);
                     if (evidence) {
+                        evidence.recheck = recheck.FOLDER + '/recheck.sh';
                         files['evidence.json'] = JSON.stringify(evidence, null, 2);
                     }
                     files['lean.log'] = logText;
+                    if (evidence) {
+                        // The Lean project as it ran, the claimed theorems and a script: docs/rechecking.md.
+                        Object.assign(files, recheck.files({
+                            leanDir: leanDir, evidence: evidence,
+                            namespaces: [program && program.namespace, structureProgram && 'ProjectStructure'],
+                            modules: {
+                                Domain: program && program.domainModule, Constraints: program && program.constraintsModule,
+                                Structure: structureProgram && structureProgram.source, Check: program && program.modelModule,
+                                Verdict: verdict && verdict.source, General: program && program.generalModule,
+                                Agree: program && program.agreeModule, Meaning: meaningSource
+                            }
+                        }));
+                    }
                     saveRunRecord(self, files).then(function () {
                         report();
                         self.result.setSuccess(true);
