@@ -50,6 +50,19 @@ define([
         sha256 = leanRun.sha256,
         withLock = leanRun.withLock;
 
+    // `lake build` for the library modules a generated module imports, besides those named: `lake env lean` does not
+    // build them, and a fresh install has none built (Parse and Runs were missed this way).
+    function buildFor(source, named) {
+        var modules = (named || []).slice();
+        (String(source || '').match(/^import WebGMELean\.\S+/gm) || []).forEach(function (line) {
+            var name = line.slice('import '.length);
+            if (modules.indexOf(name) === -1) {
+                modules.push(name);
+            }
+        });
+        return ['lake', 'build'].concat(modules);
+    }
+
     pluginMetadata = JSON.parse(pluginMetadata);
 
     function CheckWithLean() {
@@ -295,7 +308,9 @@ define([
         }
         domainChanged = writeIfChanged(domainPath, program.domainModule) || stored.domain !== hashes.domain;
         constraintsChanged = writeIfChanged(constraintsPath, program.constraintsModule) ||
-            stored.constraints !== hashes.constraints;
+            stored.constraints !== hashes.constraints ||
+            // Lake's build folder can be gone while the texts stay, as after deleting .lake: build again.
+            !fs.existsSync(compiledPath(leanDir, 'Constraints'));
         writeIfChanged(checkPath, program.modelModule);
 
         function result(code, stdout, stderr, command) {
@@ -352,7 +367,7 @@ define([
         }
         key = sha256([program.domainModule, program.constraintsModule, program.generalModule].concat(
             ['lean-toolchain', 'WebGMELean/Coverage.lean', 'WebGMELean/Argument.lean', 'WebGMELean/Always.lean', 'WebGMELean/Network.lean',
-                'WebGMELean/Reach.lean'].map(function (file) {
+                'WebGMELean/Reach.lean', 'WebGMELean/Runs.lean'].map(function (file) {
                 return fs.readFileSync(path.join(leanDir, file), 'utf8');
             })).join('\n'));
         try {
@@ -364,8 +379,8 @@ define([
             return Promise.resolve(stored.results);
         }
         writeIfChanged(generalPath, program.generalModule);
-        return runCommand(['lake', 'build', 'WebGMELean.Coverage', 'WebGMELean.Argument', 'WebGMELean.Always', 'WebGMELean.Network',
-            'WebGMELean.Reach'], leanDir).then(function () {
+        return runCommand(buildFor(program.generalModule, ['WebGMELean.Coverage', 'WebGMELean.Argument', 'WebGMELean.Always',
+            'WebGMELean.Network', 'WebGMELean.Reach']), leanDir).then(function () {
             return runCommand(['lake', 'env', 'lean', generalPath], leanDir);
         }).then(function (lean) {
             var results = leanCheck.generalResults(program, lean.stdout);
@@ -391,7 +406,8 @@ define([
             return Promise.resolve(leanCheck.agreeResults(program, ''));
         }
         key = sha256([program.domainModule, program.constraintsModule, program.agreeModule].concat(
-            ['lean-toolchain', 'WebGMELean/Argument.lean', 'WebGMELean/Rules.lean', 'WebGMELean/RulesAgree.lean'].map(function (file) {
+            ['lean-toolchain', 'WebGMELean/Argument.lean', 'WebGMELean/Rules.lean', 'WebGMELean/RulesAgree.lean',
+                'WebGMELean/Parse.lean', 'WebGMELean/Coverage.lean'].map(function (file) {
                 return fs.readFileSync(path.join(leanDir, file), 'utf8');
             })).join('\n'));
         try {
@@ -403,7 +419,7 @@ define([
             return Promise.resolve(stored.results);
         }
         writeIfChanged(agreePath, program.agreeModule);
-        return runCommand(['lake', 'build', 'WebGMELean.RulesAgree'], leanDir).then(function () {
+        return runCommand(buildFor(program.agreeModule, ['WebGMELean.RulesAgree']), leanDir).then(function () {
             return runCommand(['lake', 'env', 'lean', agreePath], leanDir);
         }).then(function (lean) {
             var results = leanCheck.agreeResults(program, lean.stdout);
@@ -461,7 +477,7 @@ define([
             return Promise.resolve({results: leanCheck.meaningResults(program, verdicts, null, ''), source: ''});
         }
         writeIfChanged(meaningPath, module.source);
-        return runCommand(['lake', 'build', 'WebGMELean.RulesFacts'], leanDir).then(function () {
+        return runCommand(buildFor(module.source, ['WebGMELean.RulesFacts']), leanDir).then(function () {
             return runCommand(['lake', 'env', 'lean', '-DmaxErrors=0', meaningPath], leanDir, 300000);
         }).then(function (lean) {
             var log = (lean.stderr || '') + '\n' + (lean.stdout || '');

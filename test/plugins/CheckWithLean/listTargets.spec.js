@@ -6,28 +6,44 @@
 describe('CheckWithLean listTargets', function () {
     var testFixture = require('../../globals'),
         assert = require('assert'),
-        path = require('path'),
         gmeConfig = testFixture.getGmeConfig(),
+        guest = gmeConfig.authentication.guestAccount,
         logger = testFixture.logger.fork('listTargets'),
-        projectName = 'ListTargets',
-        storage,
-        gmeAuth,
-        project,
-        commitHash;
+        requirejs = testFixture.WebGME.requirejs,
+        Storage = requirejs('common/storage/nodestorage'),
+        STORAGE = requirejs('common/storage/constants'),
+        server,
+        storage;
 
     this.timeout(60000);
 
+    // The server keeps projects in memory (config.default.js); the rule set and the twin names are committed through
+    // its websocket, as WebGME's own workers do.
     before(async function () {
-        gmeAuth = await testFixture.clearDBAndGetGMEAuth(gmeConfig, projectName);
-        storage = testFixture.getMemoryStorage(logger, gmeConfig, gmeAuth);
-        await storage.openDatabase();
-        var imported = await testFixture.importProject(storage, {
-            projectSeed: path.join(require.resolve('webgme-engine/package.json'), '../seeds/SignalFlowSystem.webgmex'),
-            projectName: projectName, branchName: 'master', logger: logger, gmeConfig: gmeConfig
+        server = new testFixture.WebGME.standaloneServer(gmeConfig);
+        await server.start();
+        var response = await fetch(server.getUrl() + '/api/projects/' + guest + '/ListTargets', {
+            method: 'PUT', headers: {'Content-Type': 'application/json'},
+            body: JSON.stringify({type: 'file', seedName: 'SignalFlowSystem'})
         });
-        project = imported.project;
+        assert.strictEqual(response.status, 204);
+        storage = Storage.createStorage(server.getUrl(), '', logger, gmeConfig);
+        await new Promise(function (resolve) {
+            storage.open(function (state) {
+                if (state === STORAGE.CONNECTED) {
+                    resolve();
+                }
+            });
+        });
+        var project = await new Promise(function (resolve, reject) {
+            storage.openProject(guest + '+ListTargets', function (err, opened) { return err ? reject(err) : resolve(opened); });
+        });
         var core = new testFixture.Core(project, {globConf: gmeConfig, logger: logger});
-        var root = await core.loadRoot(imported.rootHash);
+        var parent = (await project.getBranches()).master;
+        var commit = await new Promise(function (resolve, reject) {
+            project.loadObject(parent, function (err, obj) { return err ? reject(err) : resolve(obj); });
+        });
+        var root = await core.loadRoot(commit.root);
         core.setRegistry(root, 'constraints', JSON.stringify({scope: 'Compound',
             text: 'constraintset Own for Compound\nconstraint Named [error]\nforall c in Compound: c.name != ""'}));
         // Two compounds of one parent with the same name.
@@ -40,27 +56,27 @@ describe('CheckWithLean listTargets', function () {
         var twin = compounds.find(function (other) { return other !== sibling && core.getParent(other) === core.getParent(sibling); });
         core.setAttribute(twin, 'name', core.getAttribute(sibling, 'name'));
         var persisted = core.persist(root);
-        commitHash = (await project.makeCommit('master', [imported.commitHash], persisted.rootHash, persisted.objects, 'rules')).hash;
+        var result = await project.makeCommit('master', [parent], persisted.rootHash, persisted.objects, 'rules');
+        assert.strictEqual(result.status, STORAGE.SYNCED);
     });
 
-    after(async function () {
-        await storage.closeDatabase();
-        await gmeAuth.unload();
-    });
-
-    function listTargets() {
-        var manager = new testFixture.WebGME.PluginCliManager(null, logger, gmeConfig);
-        return new Promise(function (resolve, reject) {
-            manager.executePlugin('CheckWithLean', {listTargets: true}, {
-                project: project, commitHash: commitHash, branchName: 'master', activeNode: '', namespace: ''
-            }, function (err, result) {
-                if (err) {
-                    return reject(err);
-                }
-                var message = result.messages.find(function (item) { return item.message.indexOf('Targets: ') === 0; });
-                resolve(JSON.parse(message.message.slice('Targets: '.length)));
-            });
+    after(function (done) {
+        storage.close(function () {
+            server.stop(done);
         });
+    });
+
+    async function listTargets() {
+        var response = await fetch(server.getUrl() + '/api/plugin/CheckWithLean/run', {
+            method: 'POST', headers: {'Content-Type': 'application/json'},
+            body: JSON.stringify({projectId: guest + '+ListTargets', branchName: 'master', activeNode: '',
+                pluginConfig: {listTargets: true}})
+        });
+        var result = await response.json();
+        assert.strictEqual(response.status, 200, JSON.stringify(result));
+        var message = result.messages.find(function (item) { return item.message.indexOf('Targets: ') === 0; });
+        assert.ok(message, JSON.stringify(result));
+        return JSON.parse(message.message.slice('Targets: '.length));
     }
 
     it('names each element by the names of where it sits, and a shared name by the start of its GUID', async function () {
