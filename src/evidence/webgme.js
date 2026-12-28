@@ -1,10 +1,19 @@
 'use strict';
 
-// The few WebGME REST calls the evidence service needs. The service never trusts the webhook's
-// content beyond "look at this commit": everything recorded is read back from WebGME here.
+// The few WebGME REST calls the evidence service needs. Everything recorded is read back from WebGME here.
+//
+// `headersFor(userId)` gives the headers that make a call on that user's behalf (a token WebGME made for them), so a
+// check sees exactly what that user may see. `as(userId)` gives a client that calls as that user.
 
-function createClient(baseUrl) {
+function createClient(baseUrl, headersFor, userId) {
+    async function headers(extra) {
+        const own = headersFor && userId ? await headersFor(userId) : {};
+        return Object.assign({}, own, extra);
+    }
+
     async function request(path, options) {
+        options = Object.assign({}, options);
+        options.headers = await headers(options.headers);
         const response = await fetch(baseUrl + path, options);
         if (!response.ok) {
             throw new Error('WebGME answered ' + response.status + ' for ' + path.split('?')[0]);
@@ -42,9 +51,10 @@ function createClient(baseUrl) {
 
     return {
         // One message to the clients that have the project open (WebGME's POST .../notification).
-        notify: (projectId, message, url) => fetch(baseUrl + projectPath(projectId) + '/notification', {
+        as: user => createClient(baseUrl, headersFor, user),
+        notify: async (projectId, message, url) => fetch(baseUrl + projectPath(projectId) + '/notification', {
             method: 'POST',
-            headers: {'Content-Type': 'application/json'},
+            headers: await headers({'Content-Type': 'application/json'}),
             body: JSON.stringify({message: message, url: url})
         }).then(response => {
             if (!response.ok) {

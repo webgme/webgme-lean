@@ -10,7 +10,7 @@ function hash(digit) {
     return '#' + String(digit).repeat(40);
 }
 
-// The store's interface, kept in memory.
+// The store's interface, kept in memory, with two helpers for the tests.
 function memoryStore() {
     var proofs = {}, rows = {};
     function key(projectId, commitHash, checkId) {
@@ -22,6 +22,9 @@ function memoryStore() {
         proof: async function (id) { return proofs[id] || null; },
         saveProof: async function (proof) { proofs[proof._id] = proofs[proof._id] || proof; },
         evidence: async function () { return Object.values(rows); },
+        commitsWithProof: async function (id) {
+            return Object.values(rows).filter(function (row) { return row.inputHash === id; });
+        },
         ofCommit: async function (p, c) {
             return Object.values(rows).filter(function (row) { return row.projectId === p && row.commitHash === c; });
         },
@@ -72,10 +75,6 @@ async function withServer(service, action) {
     }
 }
 
-function commitEvent(commitHash) {
-    return {event: 'COMMIT', projectId: PROJECT, data: {projectId: PROJECT, commitHash: commitHash}};
-}
-
 describe('evidence service', function () {
     it('runs Lean once for commits that generate the same input', async function () {
         var inputs = {}, store = memoryStore(), webgme, service;
@@ -84,9 +83,9 @@ describe('evidence service', function () {
         webgme = fakeWebgme(inputs);
         service = createService({store: store, webgme: webgme, projects: PROJECTS});
         await withServer(service, async function (post) {
-            assert.strictEqual((await post('/webhook', commitEvent(hash(1)))).status, 202);
+            await service.enqueue(PROJECT, hash(1));
             await service.idle();
-            await post('/webhook', commitEvent(hash(2)));
+            await service.enqueue(PROJECT, hash(2));
         });
         assert.deepStrictEqual(webgme.runs, [hash(1)]);
         assert.strictEqual(store.row(hash(1)).reused, false);
@@ -100,7 +99,7 @@ describe('evidence service', function () {
         service = createService({
             store: store, webgme: fakeWebgme(inputs, {commitHash: hash(9)}), projects: PROJECTS
         });
-        await withServer(service, function (post) { return post('/webhook', commitEvent(hash(1))); });
+        await withServer(service, function (post) { return service.enqueue(PROJECT, hash(1)); });
         assert.strictEqual(store.row(hash(1)).status, 'error');
         assert.deepStrictEqual(store.proofs, {});
     });
@@ -111,7 +110,7 @@ describe('evidence service', function () {
         service = createService({
             store: store, webgme: fakeWebgme(inputs, {status: 'error', error: 'stopped'}), projects: PROJECTS
         });
-        await withServer(service, function (post) { return post('/webhook', commitEvent(hash(1))); });
+        await withServer(service, function (post) { return service.enqueue(PROJECT, hash(1)); });
         assert.strictEqual(store.row(hash(1)).error, 'stopped');
         assert.deepStrictEqual(store.proofs, {});
     });
@@ -129,27 +128,25 @@ describe('evidence service', function () {
         };
         service = createService({store: store, webgme: webgme, projects: PROJECTS});
         await withServer(service, async function (post) {
-            await post('/webhook', commitEvent(hash(1)));
+            await service.enqueue(PROJECT, hash(1));
             while (!release) {
                 await new Promise(setImmediate);
             }
-            await post('/webhook', commitEvent(hash(2)));
-            await post('/webhook', commitEvent(hash(3)));
-            await post('/webhook', commitEvent(hash(4)));
+            await service.enqueue(PROJECT, hash(2));
+            await service.enqueue(PROJECT, hash(3));
+            await service.enqueue(PROJECT, hash(4));
             release();
         });
         assert.deepStrictEqual(webgme.runs, [hash(1), hash(2), hash(3), hash(4)]);
     });
 
-    it('ignores other events, unknown projects and malformed hashes', async function () {
+    it('ignores unknown projects and malformed hashes', async function () {
         var webgme = fakeWebgme({}), store = memoryStore(),
             service = createService({store: store, webgme: webgme, projects: PROJECTS});
-        await withServer(service, async function (post) {
-            assert.strictEqual((await post('/webhook', {event: 'TAG_CREATED', projectId: PROJECT})).status, 204);
-            assert.strictEqual((await post('/webhook', commitEvent('../x'))).status, 204);
-            assert.strictEqual((await post('/webhook', commitEvent({$gt: ''}))).status, 204);
-            await post('/webhook', Object.assign(commitEvent(hash(1)), {projectId: 'guest+Other'}));
-        });
+        await service.enqueue(PROJECT, '../x');
+        await service.enqueue(PROJECT, {$gt: ''});
+        await service.enqueue('guest+Other', hash(1));
+        await service.idle();
         assert.deepStrictEqual(await store.evidence(), []);
     });
 
@@ -185,7 +182,7 @@ describe('evidence service', function () {
         assert.strictEqual(sent[0].url, '/evidence/?project=guest%2BDemo&commit=%23' + '3'.repeat(40));
 
         await withServer(service, async function (post) {
-            await post('/webhook', commitEvent(hash(1)));
+            await service.enqueue(PROJECT, hash(1));
         });
         assert.strictEqual(sent.length, 2);
         assert.strictEqual(sent[1].message, 'Commit ' + hash(1).slice(1, 8) + ': evidence is ready');
@@ -225,7 +222,7 @@ describe('evidence service', function () {
                     {name: '_m_holds', kind: 'meta', status: 'proved'}]}};
         };
         service = createService({store: store, webgme: webgme, projects: [{projectId: PROJECT, constraintsOnly: ['Reqs']}]});
-        await withServer(service, function (post) { return post('/webhook', commitEvent(hash(1))); });
+        await withServer(service, function (post) { return service.enqueue(PROJECT, hash(1)); });
         assert.deepStrictEqual(webgme.runs, ['/1', '/2', '/3 without META']);
         var commit = store.row(hash(1), '*');
         assert.strictEqual(commit.status, 'failed');
@@ -242,7 +239,7 @@ describe('evidence service', function () {
         var store = memoryStore(), webgme = fakeWebgme({}), service;
         webgme.list = [];
         service = createService({store: store, webgme: webgme, projects: PROJECTS});
-        await withServer(service, function (post) { return post('/webhook', commitEvent(hash(1))); });
+        await withServer(service, function (post) { return service.enqueue(PROJECT, hash(1)); });
         assert.strictEqual(store.row(hash(1), '*').status, 'error');
         assert.ok(/No rule set/.test(store.row(hash(1), '*').error));
     });
@@ -258,6 +255,63 @@ describe('evidence service', function () {
             var script = await fetch(base + '/verdicts.js');
             assert.strictEqual(script.status, 200);
             assert.ok(/leanVerdicts/.test(await script.text()));
+        } finally {
+            server.close();
+        }
+    });
+    it('checks a commit as the user who made it, and a missed one as its author', async function () {
+        var inputs = {}, store = memoryStore(), webgme, service, users = [];
+        inputs[hash(1)] = 'one';
+        inputs[hash(2)] = 'two';
+        webgme = fakeWebgme(inputs);
+        webgme.commits = async function () { return [{_id: hash(2), updater: ['bob']}, {_id: hash(1), updater: ['ann']}]; };
+        webgme.as = function (user) {
+            users.push(user);
+            return webgme;
+        };
+        service = createService({store: store, webgme: webgme, projects: PROJECTS});
+        await service.enqueue(PROJECT, hash(1), 'ann');
+        await service.idle();
+        assert.strictEqual(store.row(hash(1), '*').checkedAs, 'ann');
+        users.length = 0;
+        await service.catchUp();
+        await service.idle();
+        // The commits are listed as the project's owner, and the missed one is checked as its author.
+        assert.deepStrictEqual(users, ['guest', 'bob']);
+        assert.strictEqual(store.row(hash(2), '*').checkedAs, 'bob');
+    });
+
+    it('shows a project, its commits and its proofs only to users who may read it', async function () {
+        var inputs = {}, store = memoryStore(), webgme, service, server, base, asked = [];
+        inputs[hash(1)] = 'one';
+        webgme = fakeWebgme(inputs);
+        service = createService({
+            store: store, webgme: webgme, projects: PROJECTS,
+            userOf: function (req) { return req.headers['x-user']; },
+            canRead: async function (user, projectId) { return user === 'ann' && projectId === PROJECT; }
+        });
+        await service.enqueue(PROJECT, hash(1), 'ann');
+        await service.idle();
+        server = await new Promise(function (resolve) {
+            var started = service.app.listen(0, '127.0.0.1', function () { resolve(started); });
+        });
+        base = 'http://127.0.0.1:' + server.address().port;
+        function get(path, user) { return fetch(base + path, {headers: {'x-user': user}}); }
+        function check(user) {
+            return fetch(base + '/api/check', {method: 'POST', headers: {'Content-Type': 'application/json', 'x-user': user},
+                body: JSON.stringify({projectId: PROJECT, commitHash: hash(1)})});
+        }
+        try {
+            var query = '?project=' + encodeURIComponent(PROJECT) + '&commit=' + encodeURIComponent(hash(1));
+            assert.deepStrictEqual((await (await get('/api/projects', 'ann')).json()).projects, [PROJECT]);
+            assert.deepStrictEqual((await (await get('/api/projects', 'eve')).json()).projects, []);
+            ['/api/commits' + query, '/api/commit' + query, '/api/proofs/one'].forEach(function (path) {
+                asked.push(get(path, 'ann').then(function (res) { assert.strictEqual(res.status, 200, 'ann ' + path); }));
+                asked.push(get(path, 'eve').then(function (res) { assert.strictEqual(res.status, 404, 'eve ' + path); }));
+            });
+            await Promise.all(asked);
+            assert.strictEqual((await check('eve')).status, 404);
+            assert.strictEqual((await check('ann')).status, 202);
         } finally {
             server.close();
         }

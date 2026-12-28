@@ -1,24 +1,25 @@
 # Evidence store
 
-Keeps, for every commit, which theorems Lean proved about the model in that commit. It is a separate
-service that WebGME notifies through a webhook. It is not an add-on, so it has its own process, its
-own database and its own page, and nothing in the model changes.
+Keeps, for every commit, which theorems Lean proved about the model in that commit. It is a router inside the
+WebGME server (`src/routers/evidence`): no second process and no webhook. It has its own database and its own page at
+`/evidence`, and nothing in the model changes.
 
 ```text
-WebGME ── COMMIT webhook ──▶ evidence service ── looks up the input hash ──▶ MongoDB
-   ▲                               │
-   └── CheckWithLean on that commit ┘   only when the input is new
+WebGME storage ── commit ──▶ evidence router ── looks up the input hash ──▶ MongoDB
+       ▲                            │
+       └─ CheckWithLean on that commit, as the user who made it ─┘   only when the input is new
 ```
 
 ## What happens on a commit
 
-1. WebGME posts the commit's hash to `/webhook`. Only the hash is used; everything that is recorded is
-   read back from WebGME.
+1. WebGME's storage announces the commit inside the server, with its project and the user who made it. Nothing
+   outside the server can announce a commit. Everything that is recorded is read back from WebGME, with that
+   user's rights.
 2. CheckWithLean runs with `listTargets` and names the **elements to check**: every element of the
    project, outside its libraries, whose concept a rule set is written for. The sets are the project's own
    (in the root's registry) and those its libraries carry ([libraries.md](libraries.md)); a set for ROOT
    applies wherever a check runs but names no element by itself. Nothing about what to check is configured
-   in the service.
+   in the store.
 3. For each element, CheckWithLean runs with `generateOnly` and returns the **input hash**: SHA-256 over
    the three generated Lean modules, the library files they rest on and the Lean version. If a result for
    that hash is stored, the element points to it. Otherwise CheckWithLean runs Lean on the element, with
@@ -56,40 +57,61 @@ stopped, or whose record is about another commit or input, is shown as an error 
 
 ## Telling the user
 
-When the last check of a commit is done and nothing else of the project is waiting, the service posts
-one message to WebGME's `POST /api/projects/<owner>/<name>/notification`. Every editor that has the
-project open shows it among its notifications, with the sender's user id; clicking it opens the page
+When the last check of a commit is done and nothing else of the project is waiting, the store posts
+one message to WebGME's `POST /api/projects/<owner>/<name>/notification`, as the user who made the commit. Every editor
+that has the project open shows it among its notifications, with that user's id; clicking it opens the page
 at that commit:
 
 ```text
-guest: Commit aaf186a: evidence is ready
+ann: Commit aaf186a: evidence is ready
 ```
 
-Catching up on many commits therefore ends in one message, about the newest. `"notify": false` in the
-settings turns this off; `"pageUrl"` changes the address of the link (default `/evidence/`). The
-endpoint is new in webgme-engine 2.35.0, and the clickable link in webgme 2.53.0's notification list; with an
-older engine the service logs `no notification` and goes on.
+Catching up on many commits therefore ends in one message, about the newest. `notify: false` in the
+options turns this off. The endpoint is new in webgme-engine 2.35.0, and the clickable link in webgme 2.53.0's
+notification list; with an older engine the store logs `no notification` and goes on.
+
+## Users and rights
+
+- **Checks run as the user who made the commit.** The router asks WebGME's login system for a token for that user and
+  calls WebGME with it, so a check reads exactly what that user may read. No password or service account is stored.
+- **Commits found at start-up** (made while the server was down) are listed as the project's `checkAs` user (default: the
+  project's owner; set it when an organization owns the project) and checked as their author.
+- **The page shows a project only to users who may read it in WebGME.** Its list, commits, elements and proofs answer
+  "not followed" otherwise, and only such a user can ask for a check (as themselves).
+- With login off, WebGME takes every call as its guest user, as for the rest of WebGME.
 
 ## Using it
 
-An app needs MongoDB for WebGME's projects **and** users (`gmeauth.js`, not `memorygmeauth.js`), because
-WebGME looks up webhook addresses there. nfm2027-bluerov is the example:
+One entry in the server's configuration:
 
-- `config/config.evidence.js`: the webhook and the page at `/evidence`;
-- `config/evidence.json`: addresses, and the projects to follow, `[{"projectId", "branch"?, "constraintsOnly"?}]`.
-  `constraintsOnly` lists concepts whose elements are checked without META rules (for very large ones);
-- `evidence.js`: starts the service.
+```js
+config.rest.components.evidence = {
+    src: path.join(lean, 'src/routers/evidence/evidence.js'),
+    mount: 'evidence',
+    options: {
+        projects: [{projectId: 'guest+BlueROVRules', constraintsOnly: ['Modeling']}],
+        // mongoUri: 'mongodb://127.0.0.1:27017/my_evidence',   // or 'memory'
+        // notify: false
+    }
+};
+```
 
-New projects get the webhook when they are created. For an existing project, add it with
-`PUT /api/projects/<owner>/<name>/hooks/evidence`.
+- `projects`: the projects to follow, `{projectId, branch?, constraintsOnly?, checkAs?}`. `constraintsOnly` lists
+  concepts whose elements are checked without META rules (for very large ones).
+- `mongoUri`: where results are kept. Default: WebGME's own MongoDB server (`config.mongo.uri`), in a database named
+  after WebGME's with `_evidence` added. `'memory'` keeps them only until the server stops, for trying it out.
+
+Restart the server and open `/evidence`. If the store cannot start, for example because MongoDB is not reachable, WebGME
+runs on without it and the page says so. nfm2027-bluerov's `config/config.evidence.js` is an example.
 
 ## Limits
 
-- The service has no login and listens on 127.0.0.1 only. Others reach it through WebGME's
-  `/evidence`, which uses WebGME's login and does not pass the webhook on.
-- It calls WebGME without a token, so it works only when authentication is off.
-- WebGME sends each webhook once. When it starts, the service therefore looks through the last 100
-  commits and queues those without evidence. Older ones can be checked from the API.
+- Commits are heard only while the server runs. When it starts, the store looks through the last 100 commits of each
+  followed project and queues those without evidence. Older ones can be checked from the API.
+- With several WebGME servers behind one address, each hears only the commits made through it; run the store on one
+  of them only if all commits go through it.
+- Run records are kept in WebGME's blob storage, which any logged-in user can read by hash; the page links to them
+  only for projects the user may read.
 - Results are only as trustworthy as the database: nothing is signed. Anyone can recheck one with Lean alone:
   *Download for rechecking* on the page gives its run record, whose `recheck/` folder rebuilds the Lean project
   and checks every claimed theorem ([rechecking.md](rechecking.md)).

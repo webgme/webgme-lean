@@ -10,7 +10,7 @@ First release, to become 0.1.0.
 ### Requirements
 
 - Node 22.12 or later, WebGME 2.50 or later, and Lean 4.37.0 through elan.
-- The evidence service's notifications need WebGME 2.53 (webgme-engine 2.35); with older versions it runs without them.
+- The evidence store's notifications need WebGME 2.53 (webgme-engine 2.35); with older versions it runs without them.
 
 ### Added
 
@@ -72,12 +72,16 @@ First release, to become 0.1.0.
 - `never` and `eventually` beside `always`, over the runs that a theory declares for a language. Discrete runs are a start and a
   step concept, with no Lean: `theories/StateChart/StatechartRuns.json` comes with webgme-lean. A language without runs gets *Not
   shown* for such rules.
-- The evidence service (`src/evidence`, [docs/evidence-store.md](docs/evidence-store.md)) checks, on every commit, each element
+- The evidence store (`src/routers/evidence`, [docs/evidence-store.md](docs/evidence-store.md)), a router inside the WebGME
+  server, checks, on every commit, each element
   that a rule set of the project or of one of its libraries is written for (CheckWithLean's new `listTargets`), and its page
   has one column per source of rules: the project, each library, the metamodel. It tells the editors that have the project
   open when a commit's evidence is ready ("Commit abc1234: evidence is ready", a link to the page), through WebGME's
   `POST .../notification` (webgme-engine 2.35.0, webgme 2.53.0). The page names elements by where they sit in
   the project (`ALC / Assurance / BlueROV AC`), each with a link that opens it in the editor; node paths are not shown.
+  It works with login on: a commit is checked with the rights of the user who made it, through a token WebGME makes for
+  them, and the page shows a project only to users who may read it. Results go to WebGME's MongoDB server, in a database
+  of their own, or to memory.
 - Run records can be rechecked without WebGME ([docs/rechecking.md](docs/rechecking.md)): their `recheck/` folder holds
   the Lean project as it ran, the claimed theorems and `recheck.sh`, which rebuilds the project and accepts a claim only
   if Lean knows the theorem and it rests on the standard axioms. The evidence page offers it as *Download for rechecking*.

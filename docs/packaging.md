@@ -12,7 +12,7 @@ Lean side is generated from the metamodel of whatever project is open.
 | `src/plugins/CheckWithLean` | Generates Lean from the metamodel, model and rules, runs Lean, reports the result | Yes |
 | `src/visualizers` (`LeanEditor`) | The *ConstraintManager* tab, where rules are written and checked | For users in the browser |
 | `src/routers/leanllm` | Drafts rules from plain English with a language model, and the bot's endpoint | Optional |
-| `src/evidence`, `src/routers/evidence` | Checks every commit and stores the results | Optional |
+| `src/routers/evidence`, `src/evidence` | Checks every commit and stores the results | Optional |
 | `lean/` | The Lean library that generated files build on | Yes |
 | `dist/` | For Node programs without WebGME: the parser, the generator of Lean types, the drafting tools | No |
 
@@ -73,8 +73,8 @@ Restart the server. In a project, choose a model and the *ConstraintManager* tab
 ## Optional parts
 
 - **Language model:** any OpenAI-compatible server, set with `LLM_BASE_URL`, `LLM_MODEL` and `LLM_API_KEY`. Checking does not use it. See [drafting.md](drafting.md).
-- **Evidence for each commit:** needs MongoDB and a second process, and works only with authentication off. See
-  [evidence-store.md](evidence-store.md). webgme-cli cannot import it yet.
+- **Evidence for each commit:** one more router in the configuration, with the projects to follow. It keeps its results
+  on WebGME's MongoDB server, and works with login on or off. See [evidence-store.md](evidence-store.md).
 - **Theories for `always` rules:** put them in the app's `theories/` folder, or name a folder in `WEBGME_LEAN_THEORIES`. Their Lean
   code runs with the server's rights, so only an administrator should add them. See [always.md](always.md).
 
@@ -84,4 +84,4 @@ Restart the server. In a project, choose a model and the *ConstraintManager* tab
 sample: a plain server with the oldest supported WebGME, the same with login turned on, and a webgme-cli 2.8.5 studio with the newest.
 It runs on every push, see [releasing.md](releasing.md). Two checks started together take turns and both come out right.
 
-Not tried: the evidence service from an installed package, Docker, Windows.
+Not tried: the evidence store from an installed package, Docker, Windows.

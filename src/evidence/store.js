@@ -13,6 +13,9 @@ const {MongoClient} = require('mongodb');
  * that is already there.
  */
 async function openStore(uri, options) {
+    if (uri === 'memory') {
+        return memoryStore();
+    }
     const client = new MongoClient(uri, options);
     await client.connect();
     const db = client.db();
@@ -42,4 +45,33 @@ async function openStore(uri, options) {
     };
 }
 
-module.exports = {openStore: openStore};
+/** The same interface, kept in memory: for trying the store out and for tests. Nothing survives a restart. */
+function memoryStore() {
+    const proofs = new Map(), rows = new Map();
+    const evidenceId = (projectId, commitHash, checkId) => [projectId, commitHash, checkId].join('|');
+    const all = () => [...rows.values()];
+    return {
+        memory: true,
+        close: async () => {},
+        proof: async inputHash => proofs.get(inputHash) || null,
+        saveProof: async proof => {
+            if (!proofs.has(proof._id)) {
+                proofs.set(proof._id, proof);
+            }
+        },
+        commitsWithProof: async inputHash => all().filter(row => row.inputHash === inputHash)
+            .sort((a, b) => a.queuedAt - b.queuedAt),
+        evidence: async projectId => all().filter(row => row.projectId === projectId),
+        ofCommit: async (projectId, commitHash) =>
+            all().filter(row => row.projectId === projectId && row.commitHash === commitHash),
+        one: async (projectId, commitHash, checkId) => rows.get(evidenceId(projectId, commitHash, checkId)) || null,
+        unfinished: async () => all().filter(row => row.status === 'queued' || row.status === 'checking')
+            .sort((a, b) => a.queuedAt - b.queuedAt),
+        setEvidence: async (projectId, commitHash, checkId, fields) => {
+            const id = evidenceId(projectId, commitHash, checkId);
+            rows.set(id, Object.assign(rows.get(id) || {projectId, commitHash, checkId}, fields));
+        }
+    };
+}
+
+module.exports = {openStore: openStore, memoryStore: memoryStore};

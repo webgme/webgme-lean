@@ -12,7 +12,7 @@ const COMMIT = '*';
 const DONE = ['passed', 'failed', 'error'];
 
 /**
- * The evidence service: WebGME posts each commit to /webhook, and the service checks every element of the model that a
+ * The evidence service: it is told of each commit (enqueue), and checks every element of the model that a
  * rule set is written for, the project's own or a library's (CheckWithLean's listTargets). A result is reused when an
  * element's Lean input is unchanged. The page at / shows, per commit, how each source of rules fares: the project, each
  * library and the metamodel. See docs/evidence-store.md.
@@ -25,6 +25,8 @@ const DONE = ['passed', 'failed', 'error'];
  * @param {boolean} [options.notify=true] - tell the editors that have the project open when a commit's evidence is
  *     ready (needs webgme.notify, WebGME's POST .../notification)
  * @param {string} [options.pageUrl='/evidence/'] - where users open the page, for the link in the message
+ * @param {function} [options.userOf] - (req) => the user a request comes from; their rights apply to it
+ * @param {function} [options.canRead] - async (userId, projectId) => may the user see the project; without it, everyone
  * @param {function} [options.log]
  */
 function createService(options) {
@@ -36,21 +38,30 @@ function createService(options) {
     let stopped = false;
 
     const projectOf = projectId => projects.find(project => project.projectId === projectId);
+    // Checks and reads go to WebGME as a user: the one who made the commit, or who asks.
+    const asUser = userId => (userId && typeof webgme.as === 'function' ? webgme.as(userId) : webgme);
+    const userOf = req => (options.userOf ? options.userOf(req) : null);
+    const canRead = (userId, projectId) => (options.canRead ? options.canRead(userId, projectId) : true);
+    // Who reads a project's commits when nobody asked: the project's own setting, else its owner.
+    const readerOf = project => project.checkAs || project.projectId.split('+')[0];
     const notifying = options.notify !== false && typeof webgme.notify === 'function';
 
-    async function enqueue(projectId, commitHash) {
-        if (queue.some(job => job.projectId === projectId && job.commitHash === commitHash)) {
+    // `userId`: whose rights the check runs with, normally the one who made the commit.
+    async function enqueue(projectId, commitHash, userId) {
+        if (!projectOf(projectId) || !COMMIT_HASH.test(commitHash) ||
+            queue.some(job => job.projectId === projectId && job.commitHash === commitHash)) {
             return;
         }
-        queue.push({projectId, commitHash});
+        userId = userId || readerOf(projectOf(projectId));
+        queue.push({projectId, commitHash, userId});
         await store.setEvidence(projectId, commitHash, COMMIT, {
-            status: 'queued', queuedAt: new Date(), error: '', targets: 0, sources: {}
+            status: 'queued', queuedAt: new Date(), error: '', targets: 0, sources: {}, checkedAs: userId
         });
         work();
     }
 
     // One element of the model: find or make the proof for its Lean input.
-    async function checkTarget(projectId, commitHash, target, project) {
+    async function checkTarget(webgme, projectId, commitHash, target, project) {
         const record = fields => store.setEvidence(projectId, commitHash, target.node, fields);
         const check = {
             node: target.node, branch: project.branch, scope: '', text: '',
@@ -110,6 +121,7 @@ function createService(options) {
     async function runJob(job) {
         const {projectId, commitHash} = job;
         const project = projectOf(projectId);
+        const webgme = asUser(job.userId);
         const record = fields => store.setEvidence(projectId, commitHash, COMMIT, fields);
         await record({status: 'checking'});
         try {
@@ -119,7 +131,7 @@ function createService(options) {
             const results = [];
             let reused = 0;
             for (const target of targets) {
-                const result = await checkTarget(projectId, commitHash, target, project);
+                const result = await checkTarget(webgme, projectId, commitHash, target, project);
                 results.push(result);
                 reused += result.reused ? 1 : 0;
             }
@@ -136,14 +148,14 @@ function createService(options) {
 
     // One short message per commit, with a link to it on the page. Sent only when nothing else of the project is
     // waiting, so catching up on many commits ends in one message.
-    async function notify(projectId, commitHash) {
+    async function notify(projectId, commitHash, userId) {
         const row = await store.one(projectId, commitHash, COMMIT);
         if (!row || !DONE.includes(row.status)) {
             return;
         }
         const url = (options.pageUrl || '/evidence/') + '?project=' + encodeURIComponent(projectId) +
             '&commit=' + encodeURIComponent(commitHash);
-        await webgme.notify(projectId, 'Commit ' + commitHash.slice(1, 8) + ': evidence is ready', url);
+        await asUser(userId).notify(projectId, 'Commit ' + commitHash.slice(1, 8) + ': evidence is ready', url);
     }
 
     // Every commit is checked, one at a time, in the order the commits arrived.
@@ -160,7 +172,7 @@ function createService(options) {
                     log('store error: ' + err.message);
                 }
                 if (notifying && !queue.some(next => next.projectId === job.projectId)) {
-                    await notify(job.projectId, job.commitHash).catch(err => log('no notification: ' + err.message));
+                    await notify(job.projectId, job.commitHash, job.userId).catch(err => log('no notification: ' + err.message));
                 }
             }
         })().finally(() => {
@@ -168,23 +180,23 @@ function createService(options) {
         });
     }
 
-    // Webhooks are sent once and not repeated, so look for what was missed while not running.
+    // Commits made while the store was not running are looked for when it starts.
     async function catchUp() {
         for (const row of await store.unfinished()) {
             if (row.checkId === COMMIT && projectOf(row.projectId)) {
-                await enqueue(row.projectId, row.commitHash);
+                await enqueue(row.projectId, row.commitHash, row.checkedAs);
             }
         }
         for (const project of projects) {
             let commits = [];
             try {
-                commits = (await webgme.commits(project.projectId, HISTORY)).reverse();
+                commits = (await asUser(readerOf(project)).commits(project.projectId, HISTORY)).reverse();
             } catch (err) {
                 log('no commits read for ' + project.projectId + ': ' + err.message);
             }
             for (const commit of commits) {
                 if (!await store.one(project.projectId, commit._id, COMMIT)) {
-                    await enqueue(project.projectId, commit._id);
+                    await enqueue(project.projectId, commit._id, (commit.updater || [])[0]);
                 }
             }
         }
@@ -193,26 +205,25 @@ function createService(options) {
     const app = express();
     const handle = action => (req, res, next) => action(req, res).catch(next);
     app.disable('x-powered-by');
-    app.use(express.json({limit: '1mb'}));
+    // Inside WebGME the body has been read already.
+    const json = express.json({limit: '1mb'});
+    app.use((req, res, next) => (req.body !== undefined ? next() : json(req, res, next)));
 
-    app.post('/webhook', handle(async (req, res) => {
-        const {event, projectId, data} = req.body || {};
-        const commitHash = data && data.commitHash;
-        if (event !== 'COMMIT' || typeof projectId !== 'string' || !projectOf(projectId) || !COMMIT_HASH.test(commitHash)) {
-            res.sendStatus(204);
-            return;
+    app.get('/api/projects', handle(async (req, res) => {
+        const user = userOf(req);
+        const readable = [];
+        for (const project of projects) {
+            if (await canRead(user, project.projectId)) {
+                readable.push(project.projectId);
+            }
         }
-        await enqueue(projectId, commitHash);
-        res.sendStatus(202);
+        res.json({projects: readable, webgmeUrl: options.webgmeUrl || ''});
     }));
 
-    app.get('/api/projects', (req, res) => {
-        res.json({projects: projects.map(project => project.projectId), webgmeUrl: options.webgmeUrl || ''});
-    });
-
-    const known = (req, res) => {
-        const projectId = String(req.query.project || '');
-        if (!projectOf(projectId)) {
+    // A project the user may not see is answered as if it were not followed.
+    const known = async (req, res, projectId) => {
+        projectId = String(projectId || '');
+        if (!projectOf(projectId) || !await canRead(userOf(req), projectId)) {
             res.status(404).json({error: 'The evidence service does not follow this project.'});
             return null;
         }
@@ -220,7 +231,7 @@ function createService(options) {
     };
 
     app.get('/api/commits', handle(async (req, res) => {
-        const projectId = known(req, res);
+        const projectId = await known(req, res, req.query.project);
         if (!projectId) {
             return;
         }
@@ -229,7 +240,7 @@ function createService(options) {
             byCommit[row.commitHash] = {status: row.status, sources: row.sources || {}, targets: row.targets || 0,
                 reused: row.reused || 0, error: row.error || ''};
         });
-        res.json((await webgme.commits(projectId, HISTORY)).map(commit => ({
+        res.json((await asUser(userOf(req)).commits(projectId, HISTORY)).map(commit => ({
             hash: commit._id, root: commit.root, parents: commit.parents, updater: commit.updater,
             time: commit.time, message: commit.message, evidence: byCommit[commit._id] || {status: 'none', sources: {}}
         })));
@@ -237,7 +248,7 @@ function createService(options) {
 
     // The checked elements of one commit.
     app.get('/api/commit', handle(async (req, res) => {
-        const projectId = known(req, res);
+        const projectId = await known(req, res, req.query.project);
         if (!projectId) {
             return;
         }
@@ -250,21 +261,29 @@ function createService(options) {
 
     app.get('/api/proofs/:hash', handle(async (req, res) => {
         const proof = await store.proof(req.params.hash);
-        if (!proof) {
+        const rows = proof ? await store.commitsWithProof(proof._id) : [];
+        let visible = false;
+        for (const projectId of new Set(rows.map(row => row.projectId))) {
+            visible = visible || (!!projectOf(projectId) && await canRead(userOf(req), projectId));
+        }
+        if (!proof || !visible) {
             res.status(404).json({error: 'No such proof.'});
             return;
         }
-        proof.commits = [...new Set((await store.commitsWithProof(proof._id)).map(row => row.commitHash))];
+        proof.commits = [...new Set(rows.map(row => row.commitHash))];
         res.json(proof);
     }));
 
     app.post('/api/check', handle(async (req, res) => {
         const {projectId, commitHash} = req.body || {};
-        if (!projectOf(projectId) || !COMMIT_HASH.test(commitHash)) {
-            res.status(400).json({error: 'Unknown project or commit.'});
+        if (!await known(req, res, projectId)) {
             return;
         }
-        await enqueue(projectId, commitHash);
+        if (!COMMIT_HASH.test(commitHash)) {
+            res.status(400).json({error: 'Unknown commit.'});
+            return;
+        }
+        await enqueue(projectId, commitHash, userOf(req));
         res.sendStatus(202);
     }));
 
@@ -280,6 +299,7 @@ function createService(options) {
     return {
         app,
         catchUp,
+        enqueue,
         // Resolves when nothing is queued.
         idle: async () => {
             while (working) {
