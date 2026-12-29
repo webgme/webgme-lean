@@ -12,6 +12,7 @@ Every rule here is about **SignalFlowSystem**, a sample that comes with WebGME, 
 6. [Combining conditions](#combining-conditions)
 7. [Counting and uniqueness](#counting-and-uniqueness)
 8. [Any collection: all, any, pointingTo, siblings](#any-collection-all-any-pointingto-siblings)
+9. [Names and numbers in a text: csvToStrings, isInt, stringToInt](#names-and-numbers-in-a-text-csvtostrings-isint-stringtoint)
 9. [Following connections](#following-connections)
 10. [Giving a part of a rule a name](#giving-a-part-of-a-rule-a-name)
 11. [Functions written in Lean](#functions-written-in-lean)
@@ -235,6 +236,36 @@ forall p in descendants(Port): all(q in p.siblings, q.name != p.name)
 `x.siblings` is empty for the chosen element itself: the check does not read what is around it. As with `forall` inside `forall`, a broken
 `all` names the inner element, the one for which the rule fails.
 
+## Names and numbers in a text: csvToStrings, isInt, stringToInt
+
+Some languages keep a list of names, or a number, in a text attribute. Three functions read them:
+
+| Written | Gives |
+| --- | --- |
+| `csvToStrings(x.a)` | the names in the text, cut at each comma, without blanks at their ends; empty pieces are left out |
+| `isInt(x.a)` | true when the text is a whole number, such as `"12"`, `" -3 "` or `"+4"`; not `"1.5"` or `""` |
+| `stringToInt(x.a)` | that number, or 0 when the text is none |
+
+`all` and `any` range over the names of `csvToStrings`. A DesignBIP component type, for instance, lists in a data item the transitions it
+may be read at, as text:
+
+```
+forall d in descendants(DataOut):
+  all(n in csvToStrings(d.ports), exists t in descendants(Transition): t.parent == d.parent and t.name == n)
+```
+
+On the sample:
+
+```constraints
+constraint IntegerStartsAreNumbers [warning]
+// A parameter of type Integer starts at a whole number.
+// Result: Holds
+forall p in descendants(Parameter): p.DataType == "Integer" implies isInt(p.InitValue) and stringToInt(p.InitValue) >= 0
+```
+
+The three are written in Lean (`lean/WebGMELean/Text.lean`); the check calls those very functions, and what a rule means is stated with
+them, so a rule that uses them is proved to say what it means like any other.
+
 ## Following connections
 
 `supported(x, Connection, End)` follows connections from `x`, from their `src` to their `dst`, until they reach an `End`. It is true when
@@ -400,6 +431,7 @@ constraint <Name> [error | warning | info]
 | `forall`, `exists`, `one` `x in <elements> [where <condition>]: <rule>` | every, some, exactly one |
 | `T`, `descendants(T)`, `descendants(T, x)` | elements of concept `T`: direct children of the scope, at any depth, below `x` |
 | `x.attribute`, `x->pointer`, `x[set]`, `x.parent`, `x.children`, `x.siblings` | reading an element |
+| `csvToStrings(x.a)`, `isInt(x.a)`, `stringToInt(x.a)` | the names in a text, whether it is a whole number, and which |
 | `all(x in <collection>, <rule>)`, `any(x in <collection>, <rule>)` | every, some, over any collection |
 | `pointingTo(x, T, "pointer")` | the elements of `T` whose pointer leads to `x` |
 | `and`, `or`, `not`, `!`, `implies` | combining |

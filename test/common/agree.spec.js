@@ -215,6 +215,70 @@ function argument() {
     });
 }
 
+// Components in small, as DesignBIP has them: `.parent`, `.children`, `.siblings`, `<`/`<=`/`>`/`>=`, and the text functions
+// csvToStrings, isInt and stringToInt.
+var KIN = [
+    'constraint PortsKnown [error]\nforall d in descendants(DataOut):\n' +
+        '  all(n in csvToStrings(d.ports), exists t in descendants(Transition): t.parent == d.parent and t.name == n)',
+    'constraint SomePortGo [error]\nexists d in descendants(DataOut): any(n in csvToStrings(d.ports), n == "go")',
+    'constraint WholeMultiplicity [error]\nforall d in descendants(DataOut): isInt(d.mult) and stringToInt(d.mult) > 0',
+    'constraint SmallMultiplicity [error]\nforall d in descendants(DataOut): stringToInt(d.mult) <= 10 and 0 < stringToInt(d.mult) or ' +
+        'stringToInt(d.mult) >= 11',
+    'constraint OutsideLibraryNamed [error]\nforall c in descendants(Comp) where not (exists l in descendants(Lib): c.parent == l): c.name != ""',
+    'constraint InLibrary [error]\nforall c in descendants(Comp): exists l in descendants(Lib): l == c.parent',
+    'constraint SameParent [error]\nforall a in descendants(Transition): forall b in descendants(Transition) where a.parent == b.parent: ' +
+        'a.name != b.name or a == b',
+    'constraint KidsNamed [error]\nforall c in descendants(Comp): all(k in c.children, k.name != "")',
+    'constraint SomeKidGo [error]\nforall c in descendants(Comp): any(k in c.children, k.name == "go")',
+    'constraint HeldByComp [error]\nforall t in descendants(Transition): exists c in descendants(Comp): t in c.children',
+    'constraint SiblingsDiffer [error]\nforall t in descendants(Transition): all(o in t.siblings, o.name != t.name)',
+    'constraint SiblingOf [error]\nforall t in descendants(Transition): exists d in descendants(DataOut): d in t.siblings'
+];
+
+var KIN_VERDICTS = {PortsKnown: 'broken', SomePortGo: 'holds', WholeMultiplicity: 'broken', SmallMultiplicity: 'broken',
+    OutsideLibraryNamed: 'holds', InLibrary: 'broken', SameParent: 'holds', KidsNamed: 'holds', SomeKidGo: 'broken',
+    HeldByComp: 'holds', SiblingsDiffer: 'holds', SiblingOf: 'holds'};
+
+function components() {
+    function holder(targets) {
+        return {children: {min: null, max: null, targets: targets.map(function (target) {
+            return {path: target, name: null, guid: null, min: 0, max: null};
+        })}};
+    }
+    var language = metaLanguage.withKeys({
+        root: {path: '', name: 'ROOT'},
+        concepts: {
+            '/1': concept('/1', 'FCO'),
+            '/p': concept('/p', 'Project', holder(['/l', '/k'])),
+            '/l': concept('/l', 'Lib', holder(['/k'])),
+            '/k': concept('/k', 'Comp', holder(['/t', '/d'])),
+            '/t': concept('/t', 'Transition'),
+            '/d': concept('/d', 'DataOut', {attributes: {ports: {type: 'string', own: true}, mult: {type: 'string', own: true}}})
+        }
+    });
+    var dsl = leanFix.generateDomainDSL({name: 'Kin', rootType: 'Project', nodes: leanCheck.metamodelNodes(language)});
+    var types = {};
+    var all = [];
+    function node(id, metaType, attributes, children) {
+        var made = {id: id, name: id.split('/').pop(), metaType: metaType, attributes: Object.assign({name: id.split('/').pop()}, attributes),
+            sets: {}, pointers: {}, children: (children || []).map(function (child) { return child.id; })};
+        all.push(made);
+        return made;
+    }
+    var root = node('/a', 'Project', {}, [
+        node('/a/lib', 'Lib', {}, [node('/a/lib/k0', 'Comp', {}, [node('/a/lib/k0/go', 'Transition'),
+            node('/a/lib/k0/d0', 'DataOut', {ports: '', mult: '1'})])]),
+        node('/a/k1', 'Comp', {}, [node('/a/k1/go', 'Transition'), node('/a/k1/stop', 'Transition'),
+            node('/a/k1/d1', 'DataOut', {ports: 'go, stop', mult: ' 2'})]),
+        node('/a/k2', 'Comp', {}, [node('/a/k2/run', 'Transition'), node('/a/k2/d2', 'DataOut', {ports: 'run,jump', mult: '1.5'})])
+    ]);
+    dsl.typeDefinitions.forEach(function (type) { types[type.name] = type; });
+    return leanCheck.buildProgram({
+        domainSource: leanFix.generateLeanTypes(dsl), scopeType: 'Project',
+        text: 'constraintset Kin for Project\n' + KIN.join('\n'), types: types, rootId: root.id, nodes: all
+    });
+}
+
 // Coverage in small: `one`, membership in sets (of one concept, of several, and of ids), and a pointer to several concepts.
 var COVERAGE = [
     'constraint AnalyzedOnce [error]\nforall g in descendants(Log): forall h in descendants(Hazard, g):\n' +
@@ -300,7 +364,7 @@ describe('the translation check (X_agrees)', function () {
             UniqueStateNames: 'proved', InitialStateExists: 'proved', TransitionHasSource: 'proved', TransitionHasTarget: 'proved',
             NoSelfLoopOnInitial: 'proved', EndStateNoOutgoing: 'proved', StatesEntered: 'proved', NoDuplicateTransitions: 'proved',
             StatesEnteredAgain: 'not covered', AllReachable: 'not covered', OneChart: 'not covered', NoDeadEnd: 'not covered',
-            LeadsSomewhere: 'proved', NamesDifferFromSiblings: 'not covered', NoRunStuck: 'proved',
+            LeadsSomewhere: 'proved', NamesDifferFromSiblings: 'proved', NoRunStuck: 'proved',
             RunsMeetNamedStates: 'proved'
         });
         program.agreements.filter(function (item) { return !item.covered; }).forEach(function (item) {
@@ -335,11 +399,29 @@ describe('the translation check (X_agrees)', function () {
         assert.strictEqual(found[1].status, 'proved');
     });
 
-    it('proves supported(...) with and without a reference, unique, isSet, null and where', function () {
+    it('proves supported(...) with and without a reference, unique, isSet, null, where and >=', function () {
         var program = argument();
         assert.strictEqual(program.ok, true, program.error);
         assert.deepStrictEqual(statusOf(agree(program)), {Backed: 'proved', BackedDirectly: 'proved', NamesUnique: 'proved',
-            Coded: 'not covered', LinksSet: 'proved', SomeOpen: 'proved', Leveled: 'proved'});
+            Coded: 'proved', LinksSet: 'proved', SomeOpen: 'proved', Leveled: 'proved'});
+    });
+
+    it('proves .parent, .children, .siblings, order and the text functions', function () {
+        var program = components();
+        var expected = {};
+        assert.strictEqual(program.ok, true, program.error);
+        Object.keys(KIN_VERDICTS).forEach(function (name) { expected[name] = 'proved'; });
+        assert.deepStrictEqual(statusOf(agree(program)), expected);
+    });
+
+    it('refuses the proof when a text function or the parent is read differently', function () {
+        var program = components();
+        var swapped = statusOf(agree(program, function (source) {
+            // The generated Lean asks whether the number is at least 0 where the rule says above 0.
+            return source.replace('(WebGMELean.Text.stringToInt ((d).mult)) > 0)', '(WebGMELean.Text.stringToInt ((d).mult)) ≥ 0)');
+        }));
+        assert.strictEqual(swapped.WholeMultiplicity, 'failed');
+        assert.strictEqual(swapped.SmallMultiplicity, 'proved');
     });
 
     it('proves one, membership in sets and pointers to several concepts', function () {
@@ -433,6 +515,27 @@ describe('verdicts derived from what the rules mean (X_holds_by_meaning)', funct
         assert.strictEqual(dropped.InitialStateExists, 'proved');
     });
 
+    it('derives verdicts on parents, children, siblings and texts, and refuses a changed parent or text', function () {
+        var program = components();
+        var expected = {};
+        var moved;
+        var retyped;
+        Object.keys(KIN_VERDICTS).forEach(function (name) { expected[name] = 'proved'; });
+        assert.deepStrictEqual(statusOf(meaning(program, KIN_VERDICTS)), expected);
+        moved = statusOf(meaning(program, KIN_VERDICTS, function (body) {
+            // In the raw model, the transition stop of k1 sits in k2.
+            return body.replace(/(\(\.str "stop"\)\)\], \[\], \[\], \(some )0x[0-9a-f]+\)/, '$1' + gid('/a/k2') + ')');
+        }));
+        assert.strictEqual(moved.SameParent, 'failed');
+        assert.strictEqual(moved.SiblingsDiffer, 'failed');
+        assert.strictEqual(moved.WholeMultiplicity, 'proved');
+        retyped = statusOf(meaning(program, KIN_VERDICTS, function (body) {
+            return body.replace('("ports", (.str "go, stop"))', '("ports", (.str "go, halt"))');
+        }));
+        assert.strictEqual(retyped.PortsKnown, 'failed');
+        assert.strictEqual(retyped.SameParent, 'proved');
+    });
+
     it('derives one, membership in sets and pointers to several concepts, and refuses a changed set', function () {
         var program = coverage();
         var verdicts = {AnalyzedOnce: 'broken', OneBowtieEach: 'broken', Implemented: 'broken', UsesFn: 'holds',
@@ -461,10 +564,10 @@ describe('verdicts derived from what the rules mean (X_holds_by_meaning)', funct
 
     it('derives supported(...) and unique, holding and broken, for a safety argument', function () {
         var program = argument();
-        var verdicts = {Backed: 'broken', BackedDirectly: 'broken', NamesUnique: 'holds', LinksSet: 'holds', SomeOpen: 'holds',
-            Leveled: 'broken'};
+        var verdicts = {Backed: 'broken', BackedDirectly: 'broken', NamesUnique: 'holds', Coded: 'holds', LinksSet: 'holds',
+            SomeOpen: 'holds', Leveled: 'broken'};
         assert.deepStrictEqual(statusOf(meaning(program, verdicts)), {Backed: 'proved', BackedDirectly: 'proved',
-            NamesUnique: 'proved', Coded: 'not covered', LinksSet: 'proved', SomeOpen: 'proved', Leveled: 'proved'});
+            NamesUnique: 'proved', Coded: 'proved', LinksSet: 'proved', SomeOpen: 'proved', Leveled: 'proved'});
     });
 });
 

@@ -40,34 +40,45 @@ def Val.opt : Option Val → Val
 
 variable {M : Meta} {m : Model} {d : Nat}
 
-theorem same_children {env : List Nat} {i n : Nat} {c : String} {l : List Nat} (hi : env[i]? = some n)
+theorem same_children {env : List Val} {i n : Nat} {c : String} {l : List Nat} (hi : env[i]? = some (.node n))
     (h : SameNodes (childrenOf m c n) l = true) : SameNodes (evalC M m d env (.children c (.var i))) l = true := by
   simpa [evalC, evalT, hi, childrenOf] using h
 
-theorem same_descendants {env : List Nat} {i n : Nat} {c : String} {l : List Nat} (hi : env[i]? = some n)
+theorem same_descendants {env : List Val} {i n : Nat} {c : String} {l : List Nat} (hi : env[i]? = some (.node n))
     (h : SameNodes (descendantsOf m d c n) l = true) :
     SameNodes (evalC M m d env (.descendants c (.var i))) l = true := by
   simpa [evalC, evalT, hi, descendantsOf] using h
 
+/-- All children of node `n`. -/
+def kidsOf (m : Model) (n : Nat) : List Nat := (m (.kids n)).list
+
+theorem same_kids {env : List Val} {i n : Nat} {l : List Nat} (hi : env[i]? = some (.node n))
+    (h : SameNodes (kidsOf m n) l = true) : SameNodes (evalC M m d env (.kids (.var i))) l = true := by
+  simpa [evalC, evalT, hi, kidsOf] using h
+
+theorem same_siblings {env : List Val} {i n : Nat} {l : List Nat} (hi : env[i]? = some (.node n))
+    (h : SameNodes (siblingsOf m n) l = true) : SameNodes (evalC M m d env (.siblings (.var i))) l = true := by
+  simpa [evalC, evalT, hi] using h
+
 /-! ## Connectives -/
 
-theorem ag_true {env : List Nat} : True ↔ Holds M m d env (.lit true) := by simp [Holds]
+theorem ag_true {env : List Val} : True ↔ Holds M m d env (.lit true) := by simp [Holds]
 
-theorem ag_false {env : List Nat} : False ↔ Holds M m d env (.lit false) := by simp [Holds]
+theorem ag_false {env : List Val} : False ↔ Holds M m d env (.lit false) := by simp [Holds]
 
-theorem ag_not {env : List Nat} {r : Rule} {P : Prop} (h : P ↔ Holds M m d env r) :
+theorem ag_not {env : List Val} {r : Rule} {P : Prop} (h : P ↔ Holds M m d env r) :
     ¬P ↔ Holds M m d env (.not r) := by
   simp only [Holds]; exact not_congr h
 
-theorem ag_and {env : List Nat} {r s : Rule} {P Q : Prop} (h : P ↔ Holds M m d env r) (k : Q ↔ Holds M m d env s) :
+theorem ag_and {env : List Val} {r s : Rule} {P Q : Prop} (h : P ↔ Holds M m d env r) (k : Q ↔ Holds M m d env s) :
     (P ∧ Q) ↔ Holds M m d env (.and r s) := by
   simp only [Holds]; exact and_congr h k
 
-theorem ag_or {env : List Nat} {r s : Rule} {P Q : Prop} (h : P ↔ Holds M m d env r) (k : Q ↔ Holds M m d env s) :
+theorem ag_or {env : List Val} {r s : Rule} {P Q : Prop} (h : P ↔ Holds M m d env r) (k : Q ↔ Holds M m d env s) :
     (P ∨ Q) ↔ Holds M m d env (.or r s) := by
   simp only [Holds]; exact or_congr h k
 
-theorem ag_imp {env : List Nat} {r s : Rule} {P Q : Prop} (h : P ↔ Holds M m d env r) (k : Q ↔ Holds M m d env s) :
+theorem ag_imp {env : List Val} {r s : Rule} {P Q : Prop} (h : P ↔ Holds M m d env r) (k : Q ↔ Holds M m d env s) :
     (P → Q) ↔ Holds M m d env (.implies r s) := by
   simp only [Holds]; exact imp_congr h k
 
@@ -76,9 +87,9 @@ theorem ag_imp {env : List Nat} {r s : Rule} {P Q : Prop} (h : P ↔ Holds M m d
 The generated Lean ranges over typed elements; the rule, over node ids. `key` gives an element's id, and the
 two collections must hold the same nodes. -/
 
-theorem ag_all {α : Type} (key : α → Nat) {L : List α} {env : List Nat} {c : Coll} {b : Rule} {Q : α → Prop}
+theorem ag_all {α : Type} (key : α → Nat) {L : List α} {env : List Val} {c : Coll} {b : Rule} {Q : α → Prop}
     (hc : SameNodes (evalC M m d env c) (L.map key) = true)
-    (hb : ∀ x ∈ L, Q x ↔ Holds M m d (key x :: env) b) :
+    (hb : ∀ x ∈ L, Q x ↔ Holds M m d (.node (key x) :: env) b) :
     (∀ x ∈ L, Q x) ↔ Holds M m d env (.all c (.lit true) b) := by
   simp only [Holds]
   constructor
@@ -88,11 +99,11 @@ theorem ag_all {α : Type} (key : α → Nat) {L : List α} {env : List Nat} {c 
   · intro h x hx
     exact (hb x hx).mpr (h (key x) ((SameNodes.mem hc).mpr (List.mem_map_of_mem hx)) trivial)
 
-theorem ag_all_where {α : Type} (key : α → Nat) {L : List α} {env : List Nat} {c : Coll} {w b : Rule}
+theorem ag_all_where {α : Type} (key : α → Nat) {L : List α} {env : List Val} {c : Coll} {w b : Rule}
     {P Q : α → Prop}
     (hc : SameNodes (evalC M m d env c) (L.map key) = true)
-    (hw : ∀ x ∈ L, P x ↔ Holds M m d (key x :: env) w)
-    (hb : ∀ x ∈ L, Q x ↔ Holds M m d (key x :: env) b) :
+    (hw : ∀ x ∈ L, P x ↔ Holds M m d (.node (key x) :: env) w)
+    (hb : ∀ x ∈ L, Q x ↔ Holds M m d (.node (key x) :: env) b) :
     (∀ x ∈ L, P x → Q x) ↔ Holds M m d env (.all c w b) := by
   simp only [Holds]
   constructor
@@ -102,9 +113,9 @@ theorem ag_all_where {α : Type} (key : α → Nat) {L : List α} {env : List Na
   · intro h x hx hp
     exact (hb x hx).mpr (h (key x) ((SameNodes.mem hc).mpr (List.mem_map_of_mem hx)) ((hw x hx).mp hp))
 
-theorem ag_any {α : Type} (key : α → Nat) {L : List α} {env : List Nat} {c : Coll} {b : Rule} {Q : α → Prop}
+theorem ag_any {α : Type} (key : α → Nat) {L : List α} {env : List Val} {c : Coll} {b : Rule} {Q : α → Prop}
     (hc : SameNodes (evalC M m d env c) (L.map key) = true)
-    (hb : ∀ x ∈ L, Q x ↔ Holds M m d (key x :: env) b) :
+    (hb : ∀ x ∈ L, Q x ↔ Holds M m d (.node (key x) :: env) b) :
     (∃ x ∈ L, Q x) ↔ Holds M m d env (.any c (.lit true) b) := by
   simp only [Holds]
   constructor
@@ -114,11 +125,11 @@ theorem ag_any {α : Type} (key : α → Nat) {L : List α} {env : List Nat} {c 
     obtain ⟨x, hx, rfl⟩ := List.mem_map.mp ((SameNodes.mem hc).mp hn)
     exact ⟨x, hx, (hb x hx).mpr hbn⟩
 
-theorem ag_any_where {α : Type} (key : α → Nat) {L : List α} {env : List Nat} {c : Coll} {w b : Rule}
+theorem ag_any_where {α : Type} (key : α → Nat) {L : List α} {env : List Val} {c : Coll} {w b : Rule}
     {P Q : α → Prop}
     (hc : SameNodes (evalC M m d env c) (L.map key) = true)
-    (hw : ∀ x ∈ L, P x ↔ Holds M m d (key x :: env) w)
-    (hb : ∀ x ∈ L, Q x ↔ Holds M m d (key x :: env) b) :
+    (hw : ∀ x ∈ L, P x ↔ Holds M m d (.node (key x) :: env) w)
+    (hb : ∀ x ∈ L, Q x ↔ Holds M m d (.node (key x) :: env) b) :
     (∃ x ∈ L, P x ∧ Q x) ↔ Holds M m d env (.any c w b) := by
   simp only [Holds]
   constructor
@@ -142,10 +153,10 @@ theorem inj_of_nodup_map {α : Type} (key : α → Nat) :
 
 /-- `one x in c where w: b`, generated as `ExactlyOne L R`, where `R x` says what `w` and `b` say. The generated list
 must hold the same nodes as the collection, each once. -/
-theorem ag_one {α : Type} (key : α → Nat) {L : List α} {env : List Nat} {c : Coll} {w b : Rule} {R : α → Prop}
+theorem ag_one {α : Type} (key : α → Nat) {L : List α} {env : List Val} {c : Coll} {w b : Rule} {R : α → Prop}
     [DecidablePred R]
     (hc : SameNodes (evalC M m d env c) (L.map key) = true) (hnd : (L.map key).Nodup)
-    (hr : ∀ x ∈ L, R x ↔ (Holds M m d (key x :: env) w ∧ Holds M m d (key x :: env) b)) :
+    (hr : ∀ x ∈ L, R x ↔ (Holds M m d (.node (key x) :: env) w ∧ Holds M m d (.node (key x) :: env) b)) :
     WebGMELean.ExactlyOne L R ↔ Holds M m d env (.one c w b) := by
   rw [WebGMELean.exactlyOne_iff (List.Pairwise.of_map key (fun _ _ h e => h (congrArg key e)) hnd)]
   have inj := @inj_of_nodup_map α key L hnd
@@ -163,7 +174,7 @@ theorem ag_one {α : Type} (key : α → Nat) {L : List α} {env : List Nat} {c 
     exact inj hp hq (ep.trans eq.symm)
 
 /-- The body of `one` without `where`: the condition is `true`. -/
-theorem one_body {env : List Nat} {b : Rule} {Q : Prop} (h : Q ↔ Holds M m d env b) :
+theorem one_body {env : List Val} {b : Rule} {Q : Prop} (h : Q ↔ Holds M m d env b) :
     Q ↔ (Holds M m d env (.lit true) ∧ Holds M m d env b) := by
   simp only [Holds, true_and]; exact h
 
@@ -171,21 +182,33 @@ theorem one_body {env : List Nat} {b : Rule} {Q : Prop} (h : Q ↔ Holds M m d e
 
 `evalT` gives a term's value; the generated Lean, a typed value. An encoding `enc` relates the two. -/
 
-theorem ev_var {env : List Nat} {i n : Nat} (h : env[i]? = some n) : evalT M m env (.var i) = .node n := by
+theorem ev_var {env : List Val} {i : Nat} {v : Val} (h : env[i]? = some v) : evalT M m env (.var i) = v := by
   simp [evalT, h]
 
-theorem ev_lit {env : List Nat} {v : Val} : evalT M m env (.lit v) = v := rfl
+theorem ev_lit {env : List Val} {v : Val} : evalT M m env (.lit v) = v := rfl
 
-theorem ev_attr {env : List Nat} {t : Term} {a : String} {n : Nat} {v : Val} (ht : evalT M m env t = .node n)
+theorem ev_attr {env : List Val} {t : Term} {a : String} {n : Nat} {v : Val} (ht : evalT M m env t = .node n)
     (ha : attrOf M m n a = v) : evalT M m env (.attr t a) = v := by
   simp [evalT, ht, ha]
 
-theorem ev_ptr {env : List Nat} {t : Term} {p : String} {n : Nat} {v : Val} (ht : evalT M m env t = .node n)
+theorem ev_ptr {env : List Val} {t : Term} {p : String} {n : Nat} {v : Val} (ht : evalT M m env t = .node n)
     (hp : target M m n p = v) : evalT M m env (.ptr t p) = v := by
   simp [evalT, ht, hp]
 
+theorem ev_parent {env : List Val} {t : Term} {n : Nat} {v : Val} (ht : evalT M m env t = .node n)
+    (hp : parentVal m n = v) : evalT M m env (.parent t) = v := by
+  simp [evalT, ht, hp]
+
+theorem ev_isInt {env : List Val} {t : Term} {s : String} (ht : evalT M m env t = .str s) :
+    evalT M m env (.isInt t) = .bool (Text.isInt s) := by
+  simp [evalT, ht]
+
+theorem ev_toInt {env : List Val} {t : Term} {s : String} (ht : evalT M m env t = .str s) :
+    evalT M m env (.toInt t) = .int (Text.stringToInt s) := by
+  simp [evalT, ht]
+
 /-- An attribute read through a pointer: no value when there is no target. -/
-theorem ev_attr_opt {α β : Type} (key : α → Nat) (g : α → β) (enc : β → Val) {o : Option α} {env : List Nat}
+theorem ev_attr_opt {α β : Type} (key : α → Nat) (g : α → β) (enc : β → Val) {o : Option α} {env : List Val}
     {t : Term} {a : String} (ht : evalT M m env t = Val.opt (o.map fun y => .node (key y)))
     (ha : ∀ y ∈ o, attrOf M m (key y) a = enc (g y)) :
     evalT M m env (.attr t a) = Val.opt ((o.map g).map enc) := by
@@ -195,7 +218,7 @@ theorem ev_attr_opt {α β : Type} (key : α → Nat) (g : α → β) (enc : β 
 
 /-- A pointer read through a pointer. -/
 theorem ev_ptr_opt {α β : Type} (key : α → Nat) (key' : β → Nat) (g : α → Option β) {o : Option α}
-    {env : List Nat} {t : Term} {p : String} (ht : evalT M m env t = Val.opt (o.map fun y => .node (key y)))
+    {env : List Val} {t : Term} {p : String} (ht : evalT M m env t = Val.opt (o.map fun y => .node (key y)))
     (hp : ∀ y ∈ o, target M m (key y) p = Val.opt ((g y).map fun z => .node (key' z))) :
     evalT M m env (.ptr t p) = Val.opt ((o.bind g).map fun z => .node (key' z)) := by
   cases o with
@@ -234,21 +257,21 @@ theorem beq_opt {α : Type} [BEq α] (enc : α → Val) (law : BEqLaw enc) (some
     | none => show (some a == none) = (enc a).same .null; rw [some_ a]; rfl
     | some b => show (some a == some b) = (enc a).same (enc b); rw [← law a b]; rfl
 
-theorem ag_eq {α : Type} (enc : α → Val) (law : EqLaw enc) {a b : α} {env : List Nat} {s t : Term}
+theorem ag_eq {α : Type} (enc : α → Val) (law : EqLaw enc) {a b : α} {env : List Val} {s t : Term}
     (hs : evalT M m env s = enc a) (ht : evalT M m env t = enc b) : (a = b) ↔ Holds M m d env (.eq s t) := by
   simp only [Holds, hs, ht]; exact law a b
 
-theorem ag_ne {α : Type} (enc : α → Val) (law : EqLaw enc) {a b : α} {env : List Nat} {s t : Term}
+theorem ag_ne {α : Type} (enc : α → Val) (law : EqLaw enc) {a b : α} {env : List Val} {s t : Term}
     (hs : evalT M m env s = enc a) (ht : evalT M m env t = enc b) :
     (a ≠ b) ↔ Holds M m d env (.not (.eq s t)) :=
   ag_not (ag_eq enc law hs ht)
 
-theorem ag_beq {α : Type} [BEq α] (enc : α → Val) (law : BEqLaw enc) {a b : α} {env : List Nat} {s t : Term}
+theorem ag_beq {α : Type} [BEq α] (enc : α → Val) (law : BEqLaw enc) {a b : α} {env : List Val} {s t : Term}
     (hs : evalT M m env s = enc a) (ht : evalT M m env t = enc b) :
     ((a == b) = true) ↔ Holds M m d env (.eq s t) := by
   simp only [Holds, hs, ht, law a b]
 
-theorem ag_bne {α : Type} [BEq α] (enc : α → Val) (law : BEqLaw enc) {a b : α} {env : List Nat} {s t : Term}
+theorem ag_bne {α : Type} [BEq α] (enc : α → Val) (law : BEqLaw enc) {a b : α} {env : List Val} {s t : Term}
     (hs : evalT M m env s = enc a) (ht : evalT M m env t = enc b) :
     ((a != b) = true) ↔ Holds M m d env (.not (.eq s t)) := by
   simp only [Holds, hs, ht, bne, law a b, Bool.not_eq_true']
@@ -256,61 +279,82 @@ theorem ag_bne {α : Type} [BEq α] (enc : α → Val) (law : BEqLaw enc) {a b :
 
 /-- A pointer compared with an element by ids, as `(x.p.map fun e => e._id) = some y._id`. -/
 theorem ag_eq_ids {α ι : Type} (k : ι → Nat) (hk : ∀ a b : ι, a = b ↔ k a = k b) (idOf : α → ι)
-    {o : Option α} {i : ι} {env : List Nat} {s t : Term}
+    {o : Option α} {i : ι} {env : List Val} {s t : Term}
     (hs : evalT M m env s = Val.opt (o.map fun y => .node (k (idOf y)))) (ht : evalT M m env t = .node (k i)) :
     (o.map idOf = some i) ↔ Holds M m d env (.eq s t) := by
   simp only [Holds, hs, ht]
   cases o <;> simp [Val.opt, Val.same, hk]
 
 theorem ag_ne_ids {α ι : Type} (k : ι → Nat) (hk : ∀ a b : ι, a = b ↔ k a = k b) (idOf : α → ι)
-    {o : Option α} {i : ι} {env : List Nat} {s t : Term}
+    {o : Option α} {i : ι} {env : List Val} {s t : Term}
     (hs : evalT M m env s = Val.opt (o.map fun y => .node (k (idOf y)))) (ht : evalT M m env t = .node (k i)) :
     (o.map idOf ≠ some i) ↔ Holds M m d env (.not (.eq s t)) :=
   ag_not (ag_eq_ids k hk idOf hs ht)
 
 /-- The same, with the element first: `some y._id = (x.p.map fun e => e._id)` is not written, but `y == x->p` is. -/
 theorem ag_eq_ids' {α ι : Type} (k : ι → Nat) (hk : ∀ a b : ι, a = b ↔ k a = k b) (idOf : α → ι)
-    {o : Option α} {i : ι} {env : List Nat} {s t : Term}
+    {o : Option α} {i : ι} {env : List Val} {s t : Term}
     (hs : evalT M m env s = Val.opt (o.map fun y => .node (k (idOf y)))) (ht : evalT M m env t = .node (k i)) :
     (o.map idOf = some i) ↔ Holds M m d env (.eq t s) := by
   simp only [Holds, hs, ht]
   cases o <;> simp [Val.opt, Val.same, hk] <;> exact ⟨Eq.symm, Eq.symm⟩
 
 theorem ag_ne_ids' {α ι : Type} (k : ι → Nat) (hk : ∀ a b : ι, a = b ↔ k a = k b) (idOf : α → ι)
-    {o : Option α} {i : ι} {env : List Nat} {s t : Term}
+    {o : Option α} {i : ι} {env : List Val} {s t : Term}
     (hs : evalT M m env s = Val.opt (o.map fun y => .node (k (idOf y)))) (ht : evalT M m env t = .node (k i)) :
     (o.map idOf ≠ some i) ↔ Holds M m d env (.not (.eq t s)) :=
   ag_not (ag_eq_ids' k hk idOf hs ht)
 
 /-- A pointer that holds ids, compared with an element: `x.p = some y._id`. -/
 theorem ag_eq_idv {ι : Type} (k : ι → Nat) (hk : ∀ a b : ι, a = b ↔ k a = k b) {o : Option ι} {i : ι}
-    {env : List Nat} {s t : Term}
+    {env : List Val} {s t : Term}
     (hs : evalT M m env s = Val.opt (o.map fun j => .node (k j))) (ht : evalT M m env t = .node (k i)) :
     (o = some i) ↔ Holds M m d env (.eq s t) := by
   simp only [Holds, hs, ht]
   cases o <;> simp [Val.opt, Val.same, hk]
 
 theorem ag_eq_idv' {ι : Type} (k : ι → Nat) (hk : ∀ a b : ι, a = b ↔ k a = k b) {o : Option ι} {i : ι}
-    {env : List Nat} {s t : Term}
+    {env : List Val} {s t : Term}
     (hs : evalT M m env s = Val.opt (o.map fun j => .node (k j))) (ht : evalT M m env t = .node (k i)) :
     (o = some i) ↔ Holds M m d env (.eq t s) := by
   simp only [Holds, hs, ht]
   cases o <;> simp [Val.opt, Val.same, hk] <;> exact ⟨Eq.symm, Eq.symm⟩
 
 theorem ag_ne_idv {ι : Type} (k : ι → Nat) (hk : ∀ a b : ι, a = b ↔ k a = k b) {o : Option ι} {i : ι}
-    {env : List Nat} {s t : Term}
+    {env : List Val} {s t : Term}
     (hs : evalT M m env s = Val.opt (o.map fun j => .node (k j))) (ht : evalT M m env t = .node (k i)) :
     (o ≠ some i) ↔ Holds M m d env (.not (.eq s t)) :=
   ag_not (ag_eq_idv k hk hs ht)
 
 theorem ag_ne_idv' {ι : Type} (k : ι → Nat) (hk : ∀ a b : ι, a = b ↔ k a = k b) {o : Option ι} {i : ι}
-    {env : List Nat} {s t : Term}
+    {env : List Val} {s t : Term}
     (hs : evalT M m env s = Val.opt (o.map fun j => .node (k j))) (ht : evalT M m env t = .node (k i)) :
     (o ≠ some i) ↔ Holds M m d env (.not (.eq t s)) :=
   ag_not (ag_eq_idv' k hk hs ht)
 
+/-! ## Order
+
+`<` and `<=` on integers, as the generated Lean states them on `Int`. -/
+
+theorem ag_lt {a b : Int} {env : List Val} {s t : Term} (hs : evalT M m env s = .int a) (ht : evalT M m env t = .int b) :
+    (a < b) ↔ Holds M m d env (.lt s t) := by
+  simp [Holds, hs, ht, Val.lt]
+
+theorem ag_le {a b : Int} {env : List Val} {s t : Term} (hs : evalT M m env s = .int a) (ht : evalT M m env t = .int b) :
+    (a ≤ b) ↔ Holds M m d env (.le s t) := by
+  simp [Holds, hs, ht, Val.le]
+
+/-- `s > t` is `t < s`. -/
+theorem ag_gt {a b : Int} {env : List Val} {s t : Term} (hs : evalT M m env s = .int a) (ht : evalT M m env t = .int b) :
+    (a > b) ↔ Holds M m d env (.lt t s) :=
+  ag_lt ht hs
+
+theorem ag_ge {a b : Int} {env : List Val} {s t : Term} (hs : evalT M m env s = .int a) (ht : evalT M m env t = .int b) :
+    (a ≥ b) ↔ Holds M m d env (.le t s) :=
+  ag_le ht hs
+
 /-- A Boolean attribute on its own: `x.flag`. -/
-theorem ag_flag {b : Bool} {env : List Nat} {s : Term} (hs : evalT M m env s = .bool b) :
+theorem ag_flag {b : Bool} {env : List Val} {s : Term} (hs : evalT M m env s = .bool b) :
     (b = true) ↔ Holds M m d env (.eq s (.lit (.bool true))) := by
   simp only [Holds, hs, ev_lit]; cases b <;> rfl
 
@@ -319,7 +363,7 @@ theorem ag_flag {b : Bool} {env : List Nat} {s : Term} (hs : evalT M m env s = .
 The generated Lean asks whether a list holds an element: by `∈`, or by `contains` with an `==` that compares ids.
 `k` gives an element's id; the list must hold the same nodes as the set's members. -/
 
-theorem ag_mem {α : Type} (k : α → Nat) (hk : ∀ a b : α, a = b ↔ k a = k b) {L : List α} {y : α} {env : List Nat}
+theorem ag_mem {α : Type} (k : α → Nat) (hk : ∀ a b : α, a = b ↔ k a = k b) {L : List α} {y : α} {env : List Val}
     {t s : Term} {set : String} {n : Nat}
     (ht : evalT M m env t = .node (k y)) (hs : evalT M m env s = .node n)
     (hm : SameNodes (members m n set) (L.map k) = true) : (y ∈ L) ↔ Holds M m d env (.inSet t s set) := by
@@ -329,7 +373,7 @@ theorem ag_mem {α : Type} (k : α → Nat) (hk : ∀ a b : α, a = b ↔ k a = 
   · intro ⟨z, hz, e⟩; rwa [(hk z y).mpr e] at hz
 
 theorem ag_memb {α : Type} [BEq α] (k : α → Nat) (hk : ∀ a b : α, (a == b) = (k a == k b)) {L : List α} {y : α}
-    {env : List Nat} {t s : Term} {set : String} {n : Nat}
+    {env : List Val} {t s : Term} {set : String} {n : Nat}
     (ht : evalT M m env t = .node (k y)) (hs : evalT M m env s = .node n)
     (hm : SameNodes (members m n set) (L.map k) = true) :
     (L.contains y = true) ↔ Holds M m d env (.inSet t s set) := by
@@ -339,23 +383,58 @@ theorem ag_memb {α : Type} [BEq α] (k : α → Nat) (hk : ∀ a b : α, (a == 
   · intro ⟨z, hz, e⟩; exact ⟨z, hz, e.symm⟩
   · intro ⟨z, hz, e⟩; exact ⟨z, hz, e.symm⟩
 
+/-- `x in y.children` or `x in y.siblings`, by ids: the list asked must hold the same nodes as the collection. -/
+theorem ag_memColl {ι : Type} (k : ι → Nat) (hk : ∀ a b : ι, a = b ↔ k a = k b) {L : List ι} {i : ι} {env : List Val}
+    {t : Term} {c : Coll} (ht : evalT M m env t = .node (k i)) (hc : SameNodes (evalC M m d env c) (L.map k) = true) :
+    (i ∈ L) ↔ Holds M m d env (.inColl t c) := by
+  simp only [Holds, inColl, ht, List.contains_iff_mem, SameNodes.mem hc, List.mem_map]
+  constructor
+  · intro hi; exact ⟨i, hi, rfl⟩
+  · intro ⟨z, hz, e⟩; rwa [(hk z i).mpr e] at hz
+
+theorem ag_memCollb {ι : Type} [BEq ι] (k : ι → Nat) (hk : ∀ a b : ι, (a == b) = (k a == k b)) {L : List ι} {i : ι}
+    {env : List Val} {t : Term} {c : Coll} (ht : evalT M m env t = .node (k i))
+    (hc : SameNodes (evalC M m d env c) (L.map k) = true) :
+    (L.contains i = true) ↔ Holds M m d env (.inColl t c) := by
+  simp only [Holds, inColl, ht, List.contains_iff_mem, SameNodes.mem hc, List.mem_map,
+    List.contains_iff_exists_mem_beq, hk, beq_iff_eq]
+  constructor
+  · intro ⟨z, hz, e⟩; exact ⟨z, hz, e.symm⟩
+  · intro ⟨z, hz, e⟩; exact ⟨z, hz, e.symm⟩
+
+/-! ## Lists of texts
+
+`all(x in csvToStrings(t), b)`: the generated Lean ranges over the very list `Text.csvToStrings` gives. -/
+
+theorem ag_allText {a : String} {env : List Val} {t : Term} {b : Rule} {Q : String → Prop}
+    (ht : evalT M m env t = .str a) (hb : ∀ x ∈ Text.csvToStrings a, Q x ↔ Holds M m d (.str x :: env) b) :
+    (∀ x ∈ Text.csvToStrings a, Q x) ↔ Holds M m d env (.allText (.csv t) b) := by
+  simp only [Holds, evalS, ht]
+  exact ⟨fun h x hx => (hb x hx).mp (h x hx), fun h x hx => (hb x hx).mpr (h x hx)⟩
+
+theorem ag_anyText {a : String} {env : List Val} {t : Term} {b : Rule} {Q : String → Prop}
+    (ht : evalT M m env t = .str a) (hb : ∀ x ∈ Text.csvToStrings a, Q x ↔ Holds M m d (.str x :: env) b) :
+    (∃ x ∈ Text.csvToStrings a, Q x) ↔ Holds M m d env (.anyText (.csv t) b) := by
+  simp only [Holds, evalS, ht]
+  exact ⟨fun ⟨x, hx, q⟩ => ⟨x, hx, (hb x hx).mp q⟩, fun ⟨x, hx, h⟩ => ⟨x, hx, (hb x hx).mpr h⟩⟩
+
 /-! ## Pointers: null, unset, set -/
 
-theorem ag_has {env : List Nat} {i n : Nat} {p : String} {b : Bool} (hi : env[i]? = some n)
+theorem ag_has {env : List Val} {i n : Nat} {p : String} {b : Bool} (hi : env[i]? = some (.node n))
     (hf : hasTarget m n p = b) : (b = true) ↔ Holds M m d env (.not (.noTarget (.var i) p)) := by
   simp [Holds, noTarget, evalT, hi, hf]
 
-theorem ag_none {env : List Nat} {i n : Nat} {p : String} {b : Bool} (hi : env[i]? = some n)
+theorem ag_none {env : List Val} {i n : Nat} {p : String} {b : Bool} (hi : env[i]? = some (.node n))
     (hf : hasTarget m n p = b) : ((!b) = true) ↔ Holds M m d env (.noTarget (.var i) p) := by
   simp [Holds, noTarget, evalT, hi, hf]
 
-theorem ag_isSet {env : List Nat} {i n : Nat} {p : String} {b : Bool} (hi : env[i]? = some n)
+theorem ag_isSet {env : List Val} {i n : Nat} {p : String} {b : Bool} (hi : env[i]? = some (.node n))
     (hf : setPtr m n p = b) : (b = true) ↔ Holds M m d env (.isSet (.var i) p) := by
   simp [Holds, isSet, evalT, hi, hf]
 
 /-- A value read through a pointer is there: `x->p->q != null`, as `(...).isSome`. -/
 theorem ag_some {α : Type} (enc : α → Val) (some_ : ∀ a, (enc a).same .null = false) {o : Option α}
-    {env : List Nat} {s : Term} (hs : evalT M m env s = Val.opt (o.map enc)) :
+    {env : List Val} {s : Term} (hs : evalT M m env s = Val.opt (o.map enc)) :
     (o.isSome = true) ↔ Holds M m d env (.not (.eq s (.lit .null))) := by
   simp only [Holds, hs, ev_lit]
   cases o with
@@ -363,7 +442,7 @@ theorem ag_some {α : Type} (enc : α → Val) (some_ : ∀ a, (enc a).same .nul
   | some a => simp [Val.opt, some_]
 
 theorem ag_isNone {α : Type} (enc : α → Val) (some_ : ∀ a, (enc a).same .null = false) {o : Option α}
-    {env : List Nat} {s : Term} (hs : evalT M m env s = Val.opt (o.map enc)) :
+    {env : List Val} {s : Term} (hs : evalT M m env s = Val.opt (o.map enc)) :
     ((!o.isSome) = true) ↔ Holds M m d env (.eq s (.lit .null)) := by
   simp only [Holds, hs, ev_lit]
   cases o with
@@ -374,23 +453,23 @@ theorem ag_isNone {α : Type} (enc : α → Val) (some_ : ∀ a, (enc a).same .n
 
 Parts the generator writes as a `Bool`, inside `(...) = true`. -/
 
-theorem bg_not {env : List Nat} {r : Rule} {b : Bool} (h : (b = true) ↔ Holds M m d env r) :
+theorem bg_not {env : List Val} {r : Rule} {b : Bool} (h : (b = true) ↔ Holds M m d env r) :
     ((!b) = true) ↔ Holds M m d env (.not r) := by
   simp only [Holds, ← h]; cases b <;> simp
 
-theorem bg_and {env : List Nat} {r s : Rule} {a b : Bool} (h : (a = true) ↔ Holds M m d env r)
+theorem bg_and {env : List Val} {r s : Rule} {a b : Bool} (h : (a = true) ↔ Holds M m d env r)
     (k : (b = true) ↔ Holds M m d env s) : ((a && b) = true) ↔ Holds M m d env (.and r s) := by
   simp only [Holds, ← h, ← k, Bool.and_eq_true]
 
-theorem bg_or {env : List Nat} {r s : Rule} {a b : Bool} (h : (a = true) ↔ Holds M m d env r)
+theorem bg_or {env : List Val} {r s : Rule} {a b : Bool} (h : (a = true) ↔ Holds M m d env r)
     (k : (b = true) ↔ Holds M m d env s) : ((a || b) = true) ↔ Holds M m d env (.or r s) := by
   simp only [Holds, ← h, ← k, Bool.or_eq_true]
 
-theorem bg_imp {env : List Nat} {r s : Rule} {a b : Bool} (h : (a = true) ↔ Holds M m d env r)
+theorem bg_imp {env : List Val} {r s : Rule} {a b : Bool} (h : (a = true) ↔ Holds M m d env r)
     (k : (b = true) ↔ Holds M m d env s) : ((!a || b) = true) ↔ Holds M m d env (.implies r s) := by
   simp only [Holds, ← h, ← k]; cases a <;> cases b <;> simp
 
-theorem bg_decide {env : List Nat} {r : Rule} {P : Prop} [Decidable P] (h : P ↔ Holds M m d env r) :
+theorem bg_decide {env : List Val} {r : Rule} {P : Prop} [Decidable P] (h : P ↔ Holds M m d env r) :
     (decide P = true) ↔ Holds M m d env r := by
   simp only [decide_eq_true_eq]; exact h
 
@@ -416,7 +495,7 @@ theorem nodup_map_iff {α β : Type} (key : α → Nat) (g : α → β) :
       exact h a List.mem_cons_self y (List.mem_cons_of_mem _ hy) (fun k => hk.1 y hy k.symm) e.symm
 
 theorem ag_unique {α β : Type} (key : α → Nat) (g : α → β) (enc : β → Val) (law : EqLaw enc) {L : List α}
-    {env : List Nat} {c : Coll} {a : String}
+    {env : List Val} {c : Coll} {a : String}
     (hc : SameNodes (evalC M m d env c) (L.map key) = true) (hnd : (L.map key).Nodup)
     (ha : ∀ x ∈ L, attrOf M m (key x) a = enc (g x)) :
     (L.map g).Nodup ↔ Holds M m d env (.unique c a) := by
@@ -460,7 +539,7 @@ theorem supported_congr (A B : Argument) (ha : ∀ e, e ∈ A.arrows ↔ e ∈ B
     · exact Or.inl ((he _).mp e)
     · exact Or.inr ⟨y, (ha _).mp e⟩
 
-theorem ag_supported (A : Argument) (num : Nat → Option Nat) (k : Nat) (inv : Nat → Nat) {env : List Nat}
+theorem ag_supported (A : Argument) (num : Nat → Option Nat) (k : Nat) (inv : Nat → Nat) {env : List Val}
     {t s : Term} {l e : String} {r : Option (String × String)} {x : Nat} (L : Links)
     (hL : argument M m d env s l e r = L) (ht : evalT M m env t = .node x)
     (harr : ∀ a, a ∈ A.arrows ↔ a ∈ (L.renumber (numOr num k) k).arrows)
@@ -581,24 +660,24 @@ theorem states_any {α : Type} (key : α → Nat) {L : List α} {R : List Nat} (
     obtain ⟨x, hx, rfl⟩ := List.mem_map.mp ((SameNodes.mem hc).mp hk)
     exact ⟨x, hx, rfl, (hb x hx).mpr h⟩
 
-theorem ag_always (dcl : RunsDecl) {α : Type} (key : α → Nat) {L : List α} {G : Runs.Graph} {S : List Nat} {env : List Nat}
+theorem ag_always (dcl : RunsDecl) {α : Type} (key : α → Nat) {L : List α} {G : Runs.Graph} {S : List Nat} {env : List Val}
     {s : Term} {b : Rule} {Q : α → Prop}
     (hs : ∀ e, e ∈ G.steps ↔ e ∈ (runGraph M m d env dcl s).steps)
     (hf : ∀ e, e ∈ G.forced ↔ e ∈ (runGraph M m d env dcl s).forced)
     (hS : SameNodes (runStarts M m d env dcl s) S = true)
     (hc : SameNodes (runStates M m d env dcl s) (L.map key) = true)
-    (hb : ∀ x ∈ L, Q x ↔ Holds M m d (key x :: env) b) :
+    (hb : ∀ x ∈ L, Q x ↔ Holds M m d (.node (key x) :: env) b) :
     Runs.Always G S dcl.progress dcl.loops (fun k => ∀ x ∈ L, key x = k → Q x) ↔ Holds M m d env (.always dcl s b) := by
   simp only [Holds]
   exact Runs.always_congr hs hf (fun x => (SameNodes.mem hS).symm) (states_all key hc hb)
 
-theorem ag_eventually (dcl : RunsDecl) {α : Type} (key : α → Nat) {L : List α} {G : Runs.Graph} {S : List Nat} {env : List Nat}
+theorem ag_eventually (dcl : RunsDecl) {α : Type} (key : α → Nat) {L : List α} {G : Runs.Graph} {S : List Nat} {env : List Val}
     {s : Term} {b : Rule} {Q : α → Prop}
     (hs : ∀ e, e ∈ G.steps ↔ e ∈ (runGraph M m d env dcl s).steps)
     (hf : ∀ e, e ∈ G.forced ↔ e ∈ (runGraph M m d env dcl s).forced)
     (hS : SameNodes (runStarts M m d env dcl s) S = true)
     (hc : SameNodes (runStates M m d env dcl s) (L.map key) = true)
-    (hb : ∀ x ∈ L, Q x ↔ Holds M m d (key x :: env) b) :
+    (hb : ∀ x ∈ L, Q x ↔ Holds M m d (.node (key x) :: env) b) :
     Runs.Eventually G S dcl.progress dcl.loops (fun k => ∃ x ∈ L, key x = k ∧ Q x) ↔
       Holds M m d env (.eventually dcl s b) := by
   simp only [Holds]

@@ -1,5 +1,6 @@
 import WebGMELean.Argument
 import WebGMELean.Runs
+import WebGMELean.Text
 
 /-!
 # What a rule means
@@ -10,8 +11,9 @@ generated Lean is compared with (research/translation-check/plan.md, Task 1): a 
 proposition must agree with `Holds` for its `Rule` (Task 2), and the generated model with the raw one
 (Task 3).
 
-Forms: `forall`, `exists`, `one`, `where`, `and`, `or`, `not`, `implies`, `==`, `!=`, attributes,
-pointers, `null`, `isSet`, `in` a set, `T`, `descendants(T)`, `unique`, `supported`, and `always`, `never` and
+Forms: `forall`, `exists`, `one`, `where`, `and`, `or`, `not`, `implies`, `==`, `!=`, `<`, `<=`, attributes,
+pointers, `.parent`, `null`, `isSet`, `in` a set, `in` children or siblings, `T`, `descendants(T)`, `all`/`any` over
+children, siblings or `csvToStrings(...)`, `isInt`, `stringToInt`, `unique`, `supported`, and `always`, `never` and
 `eventually` over the runs a theory declares.
 
 How values are read, as docs/lean-encoding.md documents them:
@@ -32,6 +34,11 @@ How values are read, as docs/lean-encoding.md documents them:
   not supported. The evidence is the `T` elements below the scope. With `R->p`, each `R` element below
   the scope also leads to the target of its pointer `p`, or nowhere. See `Links.Supported`.
 * `unique(c, a)`: no two distinct elements of `c` have the same value of `a`.
+* A variable holds a value: an element (`.node n`), or a text when it ranges over `csvToStrings(...)` (`.str s`).
+* `x.parent` is the element of the checked part that lists `x` among its children; the checked part itself has none.
+  `x.children` are all its children, of any concept; `x.siblings` the other children of its parent.
+* `csvToStrings`, `isInt` and `stringToInt` are the functions of `Text.lean`, which the generated Lean calls too.
+* `<` and `<=` order numbers as `==` compares them (`Val.lt`, `Val.le`); anything else is not less.
 * `one x in c where w: b`: exactly one element of `c` meets `w` and `b`.
 * `x in y[S]`: `x` is among the members of set `S` of `y`, as WebGME lists them.
 * `always P`, `never P`, `eventually P` over discrete runs (`RunsDecl`): the starts are the start elements below
@@ -60,6 +67,9 @@ inductive Query
   | ptr (n : Nat) (p : String)
   /-- The members of a set, by WebGME's name. -/
   | set (n : Nat) (s : String)
+  /-- The node's parent: the node of the checked part that holds it among its children; `.null` for the checked part
+  itself and for a node outside it. -/
+  | parent (n : Nat)
   deriving DecidableEq, Repr
 
 /-- An answer, or the value of a term. -/
@@ -111,6 +121,23 @@ def same : Val → Val → Bool
   | .node a, .node b => a == b
   | .nodes a, .nodes b => a == b
   | .strs a, .strs b => a == b
+  | _, _ => false
+
+/-- Order of numbers, as `<` reads it: integers as integers, decimals as `Float`s, an integer with a decimal by the
+integer's `Float` value. Anything else is not less. -/
+def lt : Val → Val → Bool
+  | .int a, .int b => decide (a < b)
+  | .num a, .num b => decide (a < b)
+  | .int a, .num b => decide (Float.ofInt a < b)
+  | .num a, .int b => decide (a < Float.ofInt b)
+  | _, _ => false
+
+/-- `<=`, read the same way. -/
+def le : Val → Val → Bool
+  | .int a, .int b => decide (a ≤ b)
+  | .num a, .num b => decide (a ≤ b)
+  | .int a, .num b => decide (Float.ofInt a ≤ b)
+  | .num a, .int b => decide (a ≤ Float.ofInt b)
   | _, _ => false
 
 end Val
@@ -274,6 +301,18 @@ def below : Nat → Nat → List Nat
 /-- The members of set `s` of node `n`. -/
 def members (n : Nat) (s : String) : List Nat := (m (.set n s)).list
 
+/-- The node's parent, as a value: `.node p`, or `.null` when it has none in the checked part. -/
+def parentVal (n : Nat) : Val :=
+  match m (.parent n) with
+  | .node p => .node p
+  | _ => .null
+
+/-- The other children of the node's parent; none for a node without a parent in the checked part. -/
+def siblingsOf (n : Nat) : List Nat :=
+  match m (.parent n) with
+  | .node p => (m (.kids p)).list.filter (· != n)
+  | _ => []
+
 /-- An attribute's value; unset reads as the default. -/
 def attrOf (n : Nat) (a : String) : Val :=
   match m (.attr n a) with
@@ -304,12 +343,19 @@ structure RunsDecl where
   loops : Runs.Loops
   deriving DecidableEq
 
-/-- Variables are numbered from the innermost quantifier out (de Bruijn); the scope is the last. -/
+/-- Variables are numbered from the innermost quantifier out (de Bruijn); the scope is the last. A variable holds an
+element (`.node n`) or, over a list of texts, a text (`.str s`). -/
 inductive Term
   | var (i : Nat)
   | lit (v : Val)
   | attr (t : Term) (a : String)
   | ptr (t : Term) (p : String)
+  /-- `t.parent`. -/
+  | parent (t : Term)
+  /-- `isInt(t)`: the text is a whole number (`Text.isInt`). -/
+  | isInt (t : Term)
+  /-- `stringToInt(t)`: the whole number the text is, 0 when it is none (`Text.stringToInt`). -/
+  | toInt (t : Term)
   deriving DecidableEq
 
 inductive Coll
@@ -317,6 +363,16 @@ inductive Coll
   | children (concept : String) (t : Term)
   /-- `descendants(T)`, or `descendants(T, t)`. -/
   | descendants (concept : String) (t : Term)
+  /-- `t.children`: all children of `t`, of any concept. -/
+  | kids (t : Term)
+  /-- `t.siblings`: the other children of `t`'s parent. -/
+  | siblings (t : Term)
+  deriving DecidableEq
+
+/-- A list of texts that a rule ranges over with `all` and `any`. -/
+inductive Texts
+  /-- `csvToStrings(t)` (`Text.csvToStrings`). -/
+  | csv (t : Term)
   deriving DecidableEq
 
 inductive Rule
@@ -340,6 +396,16 @@ inductive Rule
   | one (c : Coll) (w b : Rule)
   /-- `t in s[set]`: `t` is a member of set `set` of `s`. -/
   | inSet (t s : Term) (set : String)
+  /-- `s < t`; `s > t` is `lt t s`. -/
+  | lt (s t : Term)
+  /-- `s <= t`; `s >= t` is `le t s`. -/
+  | le (s t : Term)
+  /-- `t in c`, for `c` the children or siblings of an element. -/
+  | inColl (t : Term) (c : Coll)
+  /-- `all(x in c, b)` over a list of texts; `b` reads the text as variable 0. -/
+  | allText (c : Texts) (b : Rule)
+  /-- `any(x in c, b)` over a list of texts. -/
+  | anyText (c : Texts) (b : Rule)
   /-- `supported(t, link, leaf)` over the elements below `scope`; with `some (R, p)`,
   `supported(t, link, leaf, R->p)`, where an `R` element stands for the target of its pointer `p`. -/
   | supported (t scope : Term) (link leaf : String) (ref : Option (String × String))
@@ -351,10 +417,8 @@ inductive Rule
   | eventually (d : RunsDecl) (scope : Term) (b : Rule)
   deriving DecidableEq
 
-def evalT (env : List Nat) : Term → Val
-  | .var i => match env[i]? with
-    | some n => .node n
-    | none => .null
+def evalT (env : List Val) : Term → Val
+  | .var i => env[i]?.getD .null
   | .lit v => v
   | .attr t a => match evalT env t with
     | .node n => attrOf M m n a
@@ -362,14 +426,40 @@ def evalT (env : List Nat) : Term → Val
   | .ptr t p => match evalT env t with
     | .node n => target M m n p
     | _ => .null
+  | .parent t => match evalT env t with
+    | .node n => parentVal m n
+    | _ => .null
+  | .isInt t => match evalT env t with
+    | .str s => .bool (Text.isInt s)
+    | _ => .bool false
+  | .toInt t => match evalT env t with
+    | .str s => .int (Text.stringToInt s)
+    | _ => .int 0
 
-def evalC (depth : Nat) (env : List Nat) : Coll → List Nat
+def evalC (depth : Nat) (env : List Val) : Coll → List Nat
   | .children c t => match evalT M m env t with
     | .node n => (m (.kids n)).list.filter (instOf m c)
     | _ => []
   | .descendants c t => match evalT M m env t with
     | .node n => (below m depth n).filter (instOf m c)
     | _ => []
+  | .kids t => match evalT M m env t with
+    | .node n => (m (.kids n)).list
+    | _ => []
+  | .siblings t => match evalT M m env t with
+    | .node n => siblingsOf m n
+    | _ => []
+
+def evalS (env : List Val) : Texts → List String
+  | .csv t => match evalT M m env t with
+    | .str s => Text.csvToStrings s
+    | _ => []
+
+/-- `t` is one of the nodes of `c`. -/
+def inColl (depth : Nat) (env : List Val) (t : Term) (c : Coll) : Bool :=
+  match evalT M m env t with
+  | .node x => (evalC M m depth env c).contains x
+  | _ => false
 
 /-- The pointer of node `n` has a target, in the checked part or not. -/
 def hasTarget (n : Nat) (p : String) : Bool :=
@@ -384,19 +474,19 @@ def setPtr (n : Nat) (p : String) : Bool :=
   | _ => false
 
 /-- The pointer is null or unset. -/
-def noTarget (env : List Nat) (t : Term) (p : String) : Bool :=
+def noTarget (env : List Val) (t : Term) (p : String) : Bool :=
   match evalT M m env t with
   | .node n => !hasTarget m n p
   | _ => true
 
 /-- The pointer is set: to a target or to null. -/
-def isSet (env : List Nat) (t : Term) (p : String) : Bool :=
+def isSet (env : List Val) (t : Term) (p : String) : Bool :=
   match evalT M m env t with
   | .node n => setPtr m n p
   | _ => false
 
 /-- `t` is a member of set `set` of `s`. -/
-def inSet (env : List Nat) (t s : Term) (set : String) : Bool :=
+def inSet (env : List Val) (t s : Term) (set : String) : Bool :=
   match evalT M m env t, evalT M m env s with
   | .node x, .node n => (members m n set).contains x
   | _, _ => false
@@ -412,7 +502,7 @@ def linkArrow (l : Nat) : Option (Nat × Option Nat) :=
 
 /-- The links that `supported` reads: one per `link` element below `scope`, evidence the `leaf` elements
 below it, and with a reference concept `R` and pointer `p`, one from each `R` element to its target. -/
-def argument (depth : Nat) (env : List Nat) (scope : Term) (link leaf : String)
+def argument (depth : Nat) (env : List Val) (scope : Term) (link leaf : String)
     (ref : Option (String × String)) : Links where
   arrows := (evalC M m depth env (.descendants link scope)).filterMap (linkArrow m) ++
     match ref with
@@ -433,16 +523,16 @@ def isForced (d : RunsDecl) (l : Nat) : Bool :=
   | none => false
 
 /-- The steps of the runs `d` below `scope`. -/
-def runGraph (depth : Nat) (env : List Nat) (d : RunsDecl) (scope : Term) : Runs.Graph where
+def runGraph (depth : Nat) (env : List Val) (d : RunsDecl) (scope : Term) : Runs.Graph where
   steps := (evalC M m depth env (.descendants d.step scope)).filterMap (runArrow m)
   forced := ((evalC M m depth env (.descendants d.step scope)).filter (isForced M m d)).filterMap (runArrow m)
 
 /-- Where the runs `d` below `scope` start. -/
-def runStarts (depth : Nat) (env : List Nat) (d : RunsDecl) (scope : Term) : List Nat :=
+def runStarts (depth : Nat) (env : List Val) (d : RunsDecl) (scope : Term) : List Nat :=
   evalC M m depth env (.descendants d.start scope)
 
 /-- The states a rule about the runs `d` below `scope` asks about. -/
-def runStates (depth : Nat) (env : List Nat) (d : RunsDecl) (scope : Term) : List Nat :=
+def runStates (depth : Nat) (env : List Val) (d : RunsDecl) (scope : Term) : List Nat :=
   evalC M m depth env (.descendants d.state scope)
 
 /-- `x` is supported in `a`, when `x` is an element. -/
@@ -463,7 +553,7 @@ instance (l : List Nat) (value : Nat → Val) : Decidable (Distinct l value) :=
 
 /-- **What a rule means.** `depth` is how many levels `descendants` goes down; the environment holds the
 values of the variables, innermost first, with the scope last. -/
-def Holds (depth : Nat) : List Nat → Rule → Prop
+def Holds (depth : Nat) : List Val → Rule → Prop
   | _, .lit b => b = true
   | env, .eq s t => (evalT M m env s).same (evalT M m env t) = true
   | env, .noTarget t p => noTarget M m env t p = true
@@ -472,20 +562,25 @@ def Holds (depth : Nat) : List Nat → Rule → Prop
   | env, .and r s => Holds depth env r ∧ Holds depth env s
   | env, .or r s => Holds depth env r ∨ Holds depth env s
   | env, .implies r s => Holds depth env r → Holds depth env s
-  | env, .all c w b => ∀ n ∈ evalC M m depth env c, Holds depth (n :: env) w → Holds depth (n :: env) b
-  | env, .any c w b => ∃ n ∈ evalC M m depth env c, Holds depth (n :: env) w ∧ Holds depth (n :: env) b
-  | env, .one c w b => ∃ n ∈ evalC M m depth env c, (Holds depth (n :: env) w ∧ Holds depth (n :: env) b) ∧
-      ∀ k ∈ evalC M m depth env c, Holds depth (k :: env) w → Holds depth (k :: env) b → k = n
+  | env, .all c w b => ∀ n ∈ evalC M m depth env c, Holds depth (.node n :: env) w → Holds depth (.node n :: env) b
+  | env, .any c w b => ∃ n ∈ evalC M m depth env c, Holds depth (.node n :: env) w ∧ Holds depth (.node n :: env) b
+  | env, .one c w b => ∃ n ∈ evalC M m depth env c, (Holds depth (.node n :: env) w ∧ Holds depth (.node n :: env) b) ∧
+      ∀ k ∈ evalC M m depth env c, Holds depth (.node k :: env) w → Holds depth (.node k :: env) b → k = n
   | env, .inSet t s set => inSet M m env t s set = true
+  | env, .lt s t => (evalT M m env s).lt (evalT M m env t) = true
+  | env, .le s t => (evalT M m env s).le (evalT M m env t) = true
+  | env, .inColl t c => inColl M m depth env t c = true
+  | env, .allText c b => ∀ s ∈ evalS M m env c, Holds depth (.str s :: env) b
+  | env, .anyText c b => ∃ s ∈ evalS M m env c, Holds depth (.str s :: env) b
   | env, .supported t s l e r => SupportedAt (argument M m depth env s l e r) (evalT M m env t)
   | env, .unique c a => Distinct (evalC M m depth env c) (fun n => attrOf M m n a)
   | env, .always d s b => Runs.Always (runGraph M m depth env d s) (runStarts M m depth env d s) d.progress d.loops
-      fun k => k ∈ runStates M m depth env d s → Holds depth (k :: env) b
+      fun k => k ∈ runStates M m depth env d s → Holds depth (.node k :: env) b
   | env, .eventually d s b => Runs.Eventually (runGraph M m depth env d s) (runStarts M m depth env d s) d.progress d.loops
-      fun k => k ∈ runStates M m depth env d s ∧ Holds depth (k :: env) b
+      fun k => k ∈ runStates M m depth env d s ∧ Holds depth (.node k :: env) b
 
 /-- Whether a rule holds can be computed, so `decide` settles it for a given model. -/
-def decHolds (depth : Nat) : (env : List Nat) → (r : Rule) → Decidable (Holds M m depth env r)
+def decHolds (depth : Nat) : (env : List Val) → (r : Rule) → Decidable (Holds M m depth env r)
   | _, .lit b => inferInstanceAs (Decidable (b = true))
   | env, .eq s t => inferInstanceAs (Decidable ((evalT M m env s).same (evalT M m env t) = true))
   | env, .noTarget t p => inferInstanceAs (Decidable (noTarget M m env t p = true))
@@ -506,33 +601,42 @@ def decHolds (depth : Nat) : (env : List Nat) → (r : Rule) → Decidable (Hold
     have := decHolds depth env s
     inferInstanceAs (Decidable (Holds M m depth env r → Holds M m depth env s))
   | env, .all c w b =>
-    have := fun n => decHolds depth (n :: env) w
-    have := fun n => decHolds depth (n :: env) b
+    have := fun (n : Nat) => decHolds depth (.node n :: env) w
+    have := fun (n : Nat) => decHolds depth (.node n :: env) b
     inferInstanceAs (Decidable (∀ n ∈ evalC M m depth env c,
-      Holds M m depth (n :: env) w → Holds M m depth (n :: env) b))
+      Holds M m depth (.node n :: env) w → Holds M m depth (.node n :: env) b))
   | env, .any c w b =>
-    have := fun n => decHolds depth (n :: env) w
-    have := fun n => decHolds depth (n :: env) b
+    have := fun (n : Nat) => decHolds depth (.node n :: env) w
+    have := fun (n : Nat) => decHolds depth (.node n :: env) b
     inferInstanceAs (Decidable (∃ n ∈ evalC M m depth env c,
-      Holds M m depth (n :: env) w ∧ Holds M m depth (n :: env) b))
+      Holds M m depth (.node n :: env) w ∧ Holds M m depth (.node n :: env) b))
   | env, .one c w b =>
-    have := fun n => decHolds depth (n :: env) w
-    have := fun n => decHolds depth (n :: env) b
+    have := fun (n : Nat) => decHolds depth (.node n :: env) w
+    have := fun (n : Nat) => decHolds depth (.node n :: env) b
     inferInstanceAs (Decidable (∃ n ∈ evalC M m depth env c,
-      (Holds M m depth (n :: env) w ∧ Holds M m depth (n :: env) b) ∧
-      ∀ k ∈ evalC M m depth env c, Holds M m depth (k :: env) w → Holds M m depth (k :: env) b → k = n))
+      (Holds M m depth (.node n :: env) w ∧ Holds M m depth (.node n :: env) b) ∧
+      ∀ k ∈ evalC M m depth env c, Holds M m depth (.node k :: env) w → Holds M m depth (.node k :: env) b → k = n))
   | env, .inSet t s set => inferInstanceAs (Decidable (inSet M m env t s set = true))
+  | env, .lt s t => inferInstanceAs (Decidable ((evalT M m env s).lt (evalT M m env t) = true))
+  | env, .le s t => inferInstanceAs (Decidable ((evalT M m env s).le (evalT M m env t) = true))
+  | env, .inColl t c => inferInstanceAs (Decidable (inColl M m depth env t c = true))
+  | env, .allText c b =>
+    have := fun s => decHolds depth (.str s :: env) b
+    inferInstanceAs (Decidable (∀ s ∈ evalS M m env c, Holds M m depth (.str s :: env) b))
+  | env, .anyText c b =>
+    have := fun s => decHolds depth (.str s :: env) b
+    inferInstanceAs (Decidable (∃ s ∈ evalS M m env c, Holds M m depth (.str s :: env) b))
   | env, .supported t s l e r =>
     inferInstanceAs (Decidable (SupportedAt (argument M m depth env s l e r) (evalT M m env t)))
   | env, .unique c a => inferInstanceAs (Decidable (Distinct (evalC M m depth env c) (fun n => attrOf M m n a)))
   | env, .always d s b =>
-    have := fun k => decHolds depth (k :: env) b
-    Runs.decAlways _ _ _ _ (fun k => k ∈ runStates M m depth env d s → Holds M m depth (k :: env) b)
+    have := fun (k : Nat) => decHolds depth (.node k :: env) b
+    Runs.decAlways _ _ _ _ (fun k => k ∈ runStates M m depth env d s → Holds M m depth (.node k :: env) b)
   | env, .eventually d s b =>
-    have := fun k => decHolds depth (k :: env) b
-    Runs.decEventually _ _ _ _ (fun k => k ∈ runStates M m depth env d s ∧ Holds M m depth (k :: env) b)
+    have := fun (k : Nat) => decHolds depth (.node k :: env) b
+    Runs.decEventually _ _ _ _ (fun k => k ∈ runStates M m depth env d s ∧ Holds M m depth (.node k :: env) b)
 
-instance (depth : Nat) (env : List Nat) (r : Rule) : Decidable (Holds M m depth env r) :=
+instance (depth : Nat) (env : List Val) (r : Rule) : Decidable (Holds M m depth env r) :=
   decHolds M m depth env r
 
 /-! ## `where` is a filter
@@ -542,14 +646,14 @@ instance (depth : Nat) (env : List Nat) (r : Rule) : Decidable (Holds M m depth 
 
 theorem all_where {depth env c w b} :
     Holds M m depth env (.all c w b) ↔
-      ∀ n ∈ (evalC M m depth env c).filter (fun n => decide (Holds M m depth (n :: env) w)),
-        Holds M m depth (n :: env) b := by
+      ∀ n ∈ (evalC M m depth env c).filter (fun n => decide (Holds M m depth (.node n :: env) w)),
+        Holds M m depth (.node n :: env) b := by
   simp [Holds]
 
 theorem any_where {depth env c w b} :
     Holds M m depth env (.any c w b) ↔
-      ∃ n ∈ (evalC M m depth env c).filter (fun n => decide (Holds M m depth (n :: env) w)),
-        Holds M m depth (n :: env) b := by
+      ∃ n ∈ (evalC M m depth env c).filter (fun n => decide (Holds M m depth (.node n :: env) w)),
+        Holds M m depth (.node n :: env) b := by
   simp [Holds, and_assoc]
 
 end WebGMELean.Rules

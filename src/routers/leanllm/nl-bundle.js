@@ -1544,7 +1544,10 @@ var require_constraintCheck = __commonJS({
       never: true,
       eventually: true,
       one: true,
-      isSet: true
+      isSet: true,
+      csvToStrings: true,
+      isInt: true,
+      stringToInt: true
     };
     function copyExpr(expr, rename) {
       var out;

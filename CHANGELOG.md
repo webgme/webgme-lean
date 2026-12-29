@@ -27,6 +27,14 @@ First release, to become 0.1.0.
   step leads out; `{"steps": N}`) and `loops` (`"kept"`, the default; `"fair"`; `"dropped"`), with `forced` naming the forced
   steps by an attribute and its value. `lean/WebGMELean/Runs.lean` defines a run once and proves, for every graph of steps, what
   `always` and `eventually` amount to with each setting. With loops dropped and no run that ends, a rule is *Not shown*.
+- Functions on text: `csvToStrings(x.a)` gives the names in a comma-separated text, which `all` and `any` range over;
+  `isInt(x.a)` and `stringToInt(x.a)` read a whole number written as text. They are written in Lean
+  (`lean/WebGMELean/Text.lean`), and the generated Lean calls them.
+- A function of a theory may give a list (`"returns": "List String"`, or a list of a concept's elements) for `all` and `any`.
+- The translation check and the verdicts from the meaning cover `x.parent` (compared with an element or another parent),
+  `all`/`any` over `x.children`, `x.siblings` and `csvToStrings(...)`, `x in y.children`, `x in y.siblings`, `<`, `<=`, `>`
+  and `>=` on whole numbers, and the three functions on text. A variable of `Rules.lean` now holds a value: an element or a
+  text. The raw model records each node's parent. No rule that was covered changes its meaning.
 - The translation check and the verdicts from the meaning cover `always`, `never` and `eventually` over discrete runs, with every
   setting (`Rule.always`, `Rule.eventually` in `WebGMELean.Rules`). For continuous runs, what the theory reads of the model is
   checked against WebGME for each model (`X_reads`, outcome `inputs proved`); the theory's equations stay trusted.

@@ -235,12 +235,15 @@ A rule then says `uses NetHelpers` and calls `named(s)` or `fedAtMost(s, 1)`.
 | Entry | Meaning |
 | --- | --- |
 | `args` | one per argument: a concept (an element of it, or of a kind of it), `Nat`, `Int`, `String`, `Bool`, `Float`, `List <Concept>`, or `model` for the checked element, which the rule does not write |
-| `returns` | `Prop` (the default), `Bool`, or a value type that rules can compare |
+| `returns` | `Prop` (the default), `Bool`, a value type that rules can compare, or `List <value type>` or `List <Concept>`, which `all` and `any` range over: `all(x in f(...), ...)` |
 | `descendants` | concepts the function reads with `_Descendants`, so that the check provides them |
 | `lean` | the name in the Lean file, when it differs |
 | `scope` | optional here: a theory with only functions may be used with any scope |
 
-A function that returns `Prop` needs a `Decidable` instance, as above: Lean settles the rule by deciding it. The check refuses a call with
+A function that returns `Prop` needs a `Decidable` instance, as above: Lean settles the rule by deciding it. A rule that calls a
+function of a theory is checked like any other, but its translation is `not covered` (lean-encoding.md): the meaning of rules in
+`Rules.lean` cannot state what a server's own Lean does. The functions on text the language has, `csvToStrings`, `isInt` and
+`stringToInt`, are covered. The check refuses a call with
 the wrong number of arguments or an element of the wrong concept, before Lean runs.
 
 ### What a proof may rest on

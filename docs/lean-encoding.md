@@ -243,6 +243,10 @@ The other forms become what Lean already has:
 | `all(x in C, r)`, `any(x in C, r)` | `∀ x ∈ C, r` and `∃ x ∈ C, r`, with `C` as a list |
 | `x.siblings` | `(descendants FCO).filter fun n => n._parent == x._parent && n._id != x._id` |
 | `x.children` in `all` or `any` | `(descendants FCO).filter fun n => n._parent == some x._id` |
+| `x.parent` | `parentOf x`, an `Option _NodeId`: none for the scope |
+| `csvToStrings(x.a)`, `isInt(x.a)`, `stringToInt(x.a)` | `WebGMELean.Text.csvToStrings x.a`, and so on (`lean/WebGMELean/Text.lean`) |
+| `all(n in csvToStrings(x.a), r)` | `∀ n ∈ WebGMELean.Text.csvToStrings x.a, r`, with `n` a `String` |
+| `all(x in f(...), r)`, for a function `f` of a theory that gives a list | `∀ x ∈ T.f ..., r` |
 | `define f(p) = e`, then `f(a)` | `e` with `a` in place of `p`, before anything else; Lean never sees `f` |
 | a function `f` of a theory `T` | `T.f`, with the checked element where the theory says `model` |
 
@@ -332,9 +336,15 @@ These are in `Agree.lean`, which names no model, so it is checked again only whe
 change. `evidence.json` holds the outcome per rule under `translation`: `proved` (both `X_agrees` and `X_parsed`), `failed` (a generator error,
 with which of the two Lean refused), or
 `not covered`, with the form that is not covered yet. Covered now: `forall`, `exists`, `one`, `where`, `and`, `or`,
-`not`, `implies`, `==` and `!=` on attributes, elements and pointers (also pointers to several concepts), `null`,
-`isSet`, `x in y[Set]`, `T`, `descendants(T)`, `descendants(T, x)`, `unique`, `supported`, and `always`, `never` and
-`eventually` over discrete runs, with every setting of `progress` and `loops` ([always.md](always.md#which-runs-count)).
+`not`, `implies`, `==` and `!=` on attributes, elements, pointers (also pointers to several concepts) and parents, `<`,
+`<=`, `>` and `>=` on whole numbers, `null`, `isSet`, `x in y[Set]`, `x in y.children`, `x in y.siblings`, `T`,
+`descendants(T)`, `descendants(T, x)`, `x.parent`, `all` and `any` over `x.children`, `x.siblings` and
+`csvToStrings(...)`, `isInt`, `stringToInt`, `unique`, `supported`, and `always`, `never` and `eventually` over discrete
+runs, with every setting of `progress` and `loops` ([always.md](always.md#which-runs-count)). A variable of the rule's
+meaning holds an element or, over `csvToStrings(...)`, a text. `x.parent` is the element of the checked part that lists
+`x` among its children (`_raw` records it for every node), `x.siblings` the other children of that element. Not covered:
+a function of a theory (its Lean is the server's), `count`, `isEmpty`, `pointingTo`, sets as collections of `all`/`any`,
+`reachableStd`, `reachableBy`, reading through a pointer, decimals compared with `<`, and `always` over continuous runs.
 `one` means exactly one element meets the condition; `x in y[Set]` means `x` is among the members WebGME lists for the
 set (`model.json` `sets`, which `_raw` also holds). For runs, the facts are that the start, step and state elements are
 the same nodes, and that each step leads between the same nodes and is forced or not alike; what a run is, and which

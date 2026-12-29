@@ -21,13 +21,15 @@ namespace WebGMELean.Rules
 /-! ## The raw model as a table -/
 
 /-- One node as WebGME reports it: its concept then its bases, its children, and its attributes and pointers by
-WebGME's names, and its sets with their members. A pointer set to null is `.null`; a missing name is unset. -/
+WebGME's names, its sets with their members, and its parent when that is in the checked part. A pointer set to null is
+`.null`; a missing name is unset. -/
 structure RawNode where
   chain : List String
   kids : List Nat
   attrs : List (String × Val)
   ptrs : List (String × Val)
   sets : List (String × List Nat)
+  parent : Option Nat
 
 /-- The model a table of nodes gives. A node the table does not have is outside the checked part. -/
 def table (find : Nat → Option RawNode) : Model
@@ -36,6 +38,7 @@ def table (find : Nat → Option RawNode) : Model
   | .attr n a => ((find n).bind fun r => r.attrs.lookup a).getD .unset
   | .ptr n p => ((find n).bind fun r => r.ptrs.lookup p).getD .unset
   | .set n s => .nodes (((find n).bind fun r => r.sets.lookup s).getD [])
+  | .parent n => (((find n).bind RawNode.parent).map Val.node).getD .null
 
 /-- The metamodel from tables: for each concept, the concepts it is (bases and mixins), and per pointer its targets
 and per attribute its default. -/

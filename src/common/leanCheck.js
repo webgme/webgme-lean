@@ -430,7 +430,15 @@
             }
             throw new Error('all and any can range over a set only when it holds elements of one concept.');
         }
-        throw new Error('all and any range over a concept, descendants(...), pointingTo(...), a set, x.children or x.siblings.');
+        if (expr && expr.k === 'call' && expr.name === 'csvToStrings') {
+            return {list: translateExpr(expr, at, types, scopeType), elementType: 'String'};
+        }
+        if (expr && expr.k === 'call' && helpers[expr.name] && /^List /.test(helpers[expr.name].returns)) {
+            // A list that a theory's Lean function gives: of values, or of elements of a concept.
+            return {list: helperCall(expr, at, types, scopeType), elementType: helpers[expr.name].returns.slice(5)};
+        }
+        throw new Error('all and any range over a concept, descendants(...), pointingTo(...), a set, x.children, x.siblings, ' +
+            'csvToStrings(...) or a list that a theory function gives.');
     }
 
     /** `connectedStd(a, b, Connection, directed)`: a connection runs from a to b; `undirected`: in either direction. */
@@ -560,6 +568,25 @@
     // Functions that a theory of the set gives to rules (docs/always.md). Set by buildProgram.
     var helpers = {};
     var VALUE_TYPES = {Nat: true, Int: true, String: true, Bool: true, Float: true};
+
+    // Functions on text, built into the language and written in Lean in lean/WebGMELean/Text.lean, with what they give.
+    var TEXT_FUNCTIONS = {csvToStrings: 'List String', isInt: 'Bool', stringToInt: 'Int'};
+
+    function textCall(expr, env, types, scopeType) {
+        if (expr.args.length !== 1 || valueType(expr.args[0], env, types) !== 'String') {
+            throw new Error(expr.name + ' takes one text, as in ' + expr.name + '(x.' +
+                (expr.name === 'csvToStrings' ? 'ports' : 'multiplicity') + ').');
+        }
+        return '(WebGMELean.Text.' + expr.name + ' ' + wrapped(translateExpr(expr.args[0], env, types, scopeType)) + ')';
+    }
+
+    function usesText(constraints) {
+        var found = false;
+        eachExpr(constraints, function (expr) {
+            found = found || (expr.k === 'call' && !!TEXT_FUNCTIONS[expr.name]);
+        });
+        return found;
+    }
 
     function helperCall(expr, env, types, scopeType) {
         var helper = helpers[expr.name];
@@ -1044,6 +1071,9 @@
             if (expr.name === 'isSet') {
                 return isSetTerm(expr, env, types, scopeType);
             }
+            if (TEXT_FUNCTIONS[expr.name]) {
+                return textCall(expr, env, types, scopeType);
+            }
             args = expr.args.map(function (arg) {
                 return translateExpr(arg, env, types, scopeType);
             });
@@ -1228,6 +1258,13 @@
         }
         if (expr.k === 'call' && expr.name === 'count') {
             return 'Nat';
+        }
+        if (expr.k === 'call' && TEXT_FUNCTIONS[expr.name] && VALUE_TYPES[TEXT_FUNCTIONS[expr.name]]) {
+            return TEXT_FUNCTIONS[expr.name];
+        }
+        if (expr.k === 'name' && boundVar(env, expr.name) && VALUE_TYPES[boundVar(env, expr.name).typeName]) {
+            // A variable over a list of values, such as csvToStrings(...).
+            return boundVar(env, expr.name).typeName;
         }
         if (expr.k === 'call' && helpers[expr.name] && VALUE_TYPES[helpers[expr.name].returns]) {
             return helpers[expr.name].returns;
@@ -2911,7 +2948,26 @@
         if (expr.k === 'ptr') {
             return '(.ptr ' + ruleTerm(expr.expr, vars) + ' ' + leanString(expr.name) + ')';
         }
+        if (expr.k === 'attr' && expr.name === 'parent') {
+            return '(.parent ' + ruleTerm(expr.expr, vars) + ')';
+        }
+        if (expr.k === 'call' && (expr.name === 'isInt' || expr.name === 'stringToInt') && expr.args.length === 1) {
+            return '(.' + (expr.name === 'isInt' ? 'isInt' : 'toInt') + ' ' + ruleTerm(expr.args[0], vars) + ')';
+        }
         return notCovered(describeForm(expr));
+    }
+
+    // `x.children` or `x.siblings` as a collection.
+    function isKin(expr) {
+        return !!expr && expr.k === 'attr' && (expr.name === 'children' || expr.name === 'siblings');
+    }
+
+    function ruleKin(expr, vars) {
+        return '(.' + (expr.name === 'children' ? 'kids' : 'siblings') + ' ' + ruleTerm(expr.expr, vars) + ')';
+    }
+
+    function isCsv(expr) {
+        return !!expr && expr.k === 'call' && expr.name === 'csvToStrings' && expr.args.length === 1;
     }
 
     // `T` (the scope's T children) or `descendants(T[, x])`.
@@ -2923,7 +2979,7 @@
         if (within === 'descendants') {
             return '(.descendants ' + leanString(concept) + ' ' + (below ? ruleVar(vars, below) : scope) + ')';
         }
-        return notCovered('a quantifier over a collection other than T or descendants(T)');
+        return notCovered('a quantifier over a collection other than T, descendants(T), x.children, x.siblings or csvToStrings(...)');
     }
 
     function ruleCollArg(arg, vars) {
@@ -2957,6 +3013,14 @@
                 notCovered('`' + expr.q + '`');
             }
             inner = [expr.variable].concat(vars);
+            if (expr.within === 'collection' && isCsv(expr.collection) && expr.q !== 'one' && !expr.condition) {
+                return '(' + (expr.q === 'forall' ? '.allText' : '.anyText') + ' (.csv ' + ruleTerm(expr.collection.args[0], vars) + ') ' +
+                    ruleData(expr.body, inner) + ')';
+            }
+            if (expr.within === 'collection' && isKin(expr.collection) && expr.q !== 'one' && !expr.condition) {
+                return '(' + (expr.q === 'forall' ? '.all ' : '.any ') + ruleKin(expr.collection, vars) + ' (.lit true) ' +
+                    ruleData(expr.body, inner) + ')';
+            }
             return '(' + {forall: '.all ', exists: '.any ', one: '.one '}[expr.q] + ruleColl(expr.within, expr.domain, expr.below, vars) +
                 ' ' + (expr.condition ? ruleData(expr.condition, inner) : '(.lit true)') + ' ' + ruleData(expr.body, inner) + ')';
         }
@@ -2976,12 +3040,24 @@
             }
             return expr.op === '==' ? inner : '(.not ' + inner + ')';
         }
+        if (expr.k === 'bin' && (expr.op === '<' || expr.op === '<=' || expr.op === '>' || expr.op === '>=')) {
+            // `s > t` is `t < s`.
+            return '(' + (expr.op === '<' || expr.op === '>' ? '.lt ' : '.le ') +
+                (expr.op === '<' || expr.op === '<=' ? ruleTerm(expr.left, vars) + ' ' + ruleTerm(expr.right, vars) :
+                    ruleTerm(expr.right, vars) + ' ' + ruleTerm(expr.left, vars)) + ')';
+        }
+        if (expr.k === 'bin' && expr.op === 'in' && isKin(expr.right)) {
+            return '(.inColl ' + ruleTerm(expr.left, vars) + ' ' + ruleKin(expr.right, vars) + ')';
+        }
         if (expr.k === 'bin' && expr.op === 'in') {
             if (expr.right.k !== 'set' || !expr.right.index || expr.right.index.k !== 'str') {
                 notCovered('`in` with something other than a set');
             }
             return '(.inSet ' + ruleTerm(expr.left, vars) + ' ' + ruleTerm(expr.right.expr, vars) + ' ' +
                 leanString(expr.right.index.v) + ')';
+        }
+        if (expr.k === 'call' && expr.name === 'isInt' && expr.args.length === 1) {
+            return '(.eq ' + ruleTerm(expr, vars) + ' (.lit (.bool true)))';
         }
         if (expr.k === 'call' && expr.name === 'isSet' && expr.args.length === 1 && expr.args[0].k === 'ptr') {
             return '(.isSet ' + ruleTerm(expr.args[0].expr, vars) + ' ' + leanString(expr.args[0].name) + ')';
@@ -3045,7 +3121,8 @@
         if (kind === 'ids') {
             return {kind: kind, optional: true, ids: true,
                 enc: '(fun _o : Option _NodeId => ' + RULES + 'Val.opt (_o.map fun _i => ' + RULES + 'Val.node _i.key))',
-                beqLaw: '(' + RULES + 'beq_opt _ (fun _a _b => _beq_key _a _b) (fun _ => rfl) (fun _ => rfl))'};
+                beqLaw: '(' + RULES + 'beq_opt (fun _i : _NodeId => ' + RULES + 'Val.node _i.key) (fun _a _b => _beq_key _a _b) ' +
+                    '(fun _ => rfl) (fun _ => rfl))'};
         }
         return notCovered('values of type ' + kind);
     }
@@ -3143,7 +3220,7 @@
             if (!binder) {
                 return notCovered('the name ' + expr.name);
             }
-            return {proof: '(' + RULES + 'ev_var rfl)', enc: encoding('node:' + binder.typeName)};
+            return {proof: '(' + RULES + 'ev_var rfl)', enc: encoding(binder.value ? binder.typeName : 'node:' + binder.typeName)};
         }
         if (expr.k === 'str') {
             return {proof: RULES + 'ev_lit', enc: encoding('String'), literal: true};
@@ -3157,7 +3234,24 @@
             }
             return {proof: RULES + 'ev_lit', enc: encoding('Int'), literal: true, integer: true};
         }
+        if (expr.k === 'call' && (expr.name === 'isInt' || expr.name === 'stringToInt') && expr.args.length === 1) {
+            var text = agreeTerm(expr.args[0], ctx);
+            if (text.enc.kind !== 'String') {
+                return notCovered(expr.name + ' of something other than a text');
+            }
+            return {proof: '(' + RULES + (expr.name === 'isInt' ? 'ev_isInt ' : 'ev_toInt ') + text.proof + ')',
+                enc: encoding(expr.name === 'isInt' ? 'Bool' : 'Int')};
+        }
         binder = expr.expr && binderOf(ctx, expr.expr);
+        if (binder && binder.value) {
+            return notCovered('a value read from a text');
+        }
+        if (expr.k === 'attr' && binder && expr.name === 'parent') {
+            var parentEnc = encoding('ids');
+            return {proof: '(' + RULES + 'ev_parent (' + RULES + 'ev_var rfl) ' + agreeFact(ctx, binder.over,
+                valueFact(RULES + 'parentVal _rm ' + binder.lean + '._id.key', parentEnc.enc + ' (parentOf ' +
+                fcoView(expr.expr, ctx.env, ctx.types, ctx.scopeType) + ')')) + ')', enc: parentEnc};
+        }
         if (expr.k === 'attr' && binder && ['parent', 'children', 'siblings'].indexOf(expr.name) === -1) {
             kind = attributeKind(binder.typeName, expr.name, ctx.types);
             if (!kind) {
@@ -3232,7 +3326,18 @@
         if (expr.q !== 'forall' && expr.q !== 'exists' && expr.q !== 'one') {
             notCovered('`' + expr.q + '`');
         }
-        if (expr.within === 'children') {
+        if (expr.within === 'collection' && isCsv(expr.collection) && expr.q !== 'one') {
+            return agreeTextQuant(expr, ctx);
+        }
+        if (expr.within === 'collection' && isKin(expr.collection) && expr.q !== 'one') {
+            below = binderOf(ctx, expr.collection.expr);
+            if (!below || below.value) {
+                notCovered('children or siblings of something other than an element variable');
+            }
+            coll = '(' + RULES + (expr.collection.name === 'children' ? 'same_kids' : 'same_siblings') + ' rfl ' +
+                agreeFact(ctx, below.over, sameFact(RULES + (expr.collection.name === 'children' ? 'kidsOf' : 'siblingsOf') +
+                ' _rm ' + below.lean + '._id.key', '(' + domain.list + ').map ' + key)) + ')';
+        } else if (expr.within === 'children') {
             coll = '(' + RULES + 'same_children rfl ' + agreeFact(ctx, [], sameFact(RULES + 'childrenOf _rm ' +
                 leanString(expr.domain) + ' checked._id.key', '(' + domain.list + ').map ' + key)) + ')';
         } else if (expr.within === 'descendants') {
@@ -3269,12 +3374,37 @@
             ' (fun ' + leanVar + ' ' + binder.hyp + ' => ' + body + '))';
     }
 
-    // A comparison stated with ids (byIds): a pointer and an element.
+    /*
+     * `all(x in csvToStrings(t), b)` or `any(...)`: x is a text. The generated Lean ranges over the list that
+     * `WebGMELean.Text.csvToStrings` gives, as the rule's meaning does, so no fact about the model is needed beyond t's value.
+     */
+    function agreeTextQuant(expr, ctx) {
+        var text = agreeTerm(expr.collection.args[0], ctx);
+        var leanVar = leanIdent(expr.variable);
+        var saved = {env: ctx.env, binders: ctx.binders};
+        var binder;
+        var body;
+        if (text.enc.kind !== 'String') {
+            notCovered('csvToStrings of something other than a text');
+        }
+        binder = {name: expr.variable, lean: leanVar, typeName: 'String', value: true, list: null, hyp: '_rh' + (ctx.hyps++)};
+        binder.over = null;
+        ctx.env = {model: ctx.env.model, vars: Object.create(ctx.env.vars)};
+        ctx.env.vars[expr.variable] = {lean: leanVar, typeName: 'String'};
+        ctx.binders = [binder].concat(ctx.binders);
+        body = agreeProp(expr.body, ctx);
+        ctx.env = saved.env;
+        ctx.binders = saved.binders;
+        return '(' + RULES + (expr.q === 'forall' ? 'ag_allText ' : 'ag_anyText ') + text.proof + ' (fun ' + leanVar + ' ' +
+            binder.hyp + ' => ' + body + '))';
+    }
+
+    // A comparison stated with ids (byIds): a pointer, or a parent, and an element.
     function agreeIds(expr, ctx) {
-        var ptrFirst = expr.left.k === 'ptr';
+        var ptrFirst = expr.left.k === 'ptr' || (expr.left.k === 'attr' && expr.left.name === 'parent');
         var ptr = ptrFirst ? expr.left : expr.right;
         var node = ptrFirst ? expr.right : expr.left;
-        var owner = ptr.k === 'ptr' ? binderOf(ctx, ptr.expr) : null;
+        var owner = ptr.k === 'ptr' || (ptr.k === 'attr' && ptr.name === 'parent') ? binderOf(ctx, ptr.expr) : null;
         if (expr.op === 'in') {
             return agreeIn(expr, ctx, true);
         }
@@ -3283,7 +3413,7 @@
         }
         var p = agreeTerm(ptr, ctx);
         var n = agreeTerm(node, ctx);
-        var name = 'ag_' + (expr.op === '==' ? 'eq' : 'ne') + (p.enc.ids ? '_idv' : '_ids') + (ptrFirst ? '' : '\'');
+        var name = 'ag_' + (expr.op === '==' ? 'eq' : 'ne') + (p.enc.ids ? '_idv' : '_ids') + (expr.left === ptr ? '' : '\'');
         return '(' + RULES + name + ' _NodeId.key _key_inj ' + (p.enc.ids ? '' : '(fun _e : ' + p.enc.node + ' => _e._id) ') +
             p.proof + ' ' + n.proof + ')';
     }
@@ -3294,6 +3424,9 @@
      */
     function agreeIn(expr, ctx, prop) {
         var set = expr.right;
+        if (isKin(set)) {
+            return agreeInKin(expr, ctx, prop);
+        }
         var owner = set.k === 'set' && set.index && set.index.k === 'str' ? binderOf(ctx, set.expr) : null;
         var item = binderOf(ctx, expr.left);
         var ids = byIds(expr, ctx.env, ctx.types, ctx.scopeType);
@@ -3318,6 +3451,21 @@
         return '(' + RULES + (prop ? 'ag_mem ' : 'ag_memb ') + key + ' ' + law + ' (' + RULES + 'ev_var rfl) (' + RULES +
             'ev_var rfl) ' + agreeFact(ctx, owner.over, sameFact(RULES + 'members _rm ' + owner.lean + '._id.key ' +
             leanString(set.index.v), list + '.map ' + key)) + ')';
+    }
+
+    // `x in y.children` or `x in y.siblings`, as byIds writes it: the ids of y's children, or of its siblings.
+    function agreeInKin(expr, ctx, prop) {
+        var owner = binderOf(ctx, expr.right.expr);
+        var item = binderOf(ctx, expr.left);
+        var ids = byIds(expr, ctx.env, ctx.types, ctx.scopeType);
+        var children = expr.right.name === 'children';
+        if (!owner || !item || owner.value || item.value || !ids) {
+            return notCovered('`in` children or siblings of something other than an element variable');
+        }
+        return '(' + RULES + (prop ? 'ag_memColl _NodeId.key _key_inj ' : 'ag_memCollb _NodeId.key _beq_key ') + '(' + RULES +
+            'ev_var rfl) (' + RULES + (children ? 'same_kids' : 'same_siblings') + ' rfl ' + agreeFact(ctx, owner.over,
+            sameFact(RULES + (children ? 'kidsOf' : 'siblingsOf') + ' _rm ' + owner.lean + '._id.key', '(' + ids.right +
+            ').map _NodeId.key')) + '))';
     }
 
     function agreeUnique(expr, ctx) {
@@ -3353,7 +3501,7 @@
         var numOr = '(' + RULES + 'numOr ' + num + ' ' + missing + ')';
         var step = '(' + RULES + 'Links.step ' + numOr + ' ' + missing + ')';
         var ref = parts.reference ? '(some (' + leanString(parts.reference) + ', ' + leanString(parts.pointer) + '))' : 'none';
-        var links = '(' + RULES + 'argument _rM _rm _rd [checked._id.key] (.var 0) ' + leanString(parts.connection) + ' ' +
+        var links = '(' + RULES + 'argument _rM _rm _rd [.node checked._id.key] (.var 0) ' + leanString(parts.connection) + ' ' +
             leanString(parts.evidence) + ' ' + ref + ')';
         function all(concept) {
             return {list: descendantsCollection(concept, 'checked'), key: '(fun _x : ' + leanIdent(concept) + ' => _x._id.key)',
@@ -3476,11 +3624,11 @@
                 return agreeIds(expr, ctx);
             }
             if (['==', '!=', '<', '>', '<=', '>='].indexOf(expr.op) !== -1 && comparable(expr, ctx.env, ctx.types)) {
-                if (expr.op !== '==' && expr.op !== '!=') {
-                    return notCovered('`' + expr.op + '`');
-                }
                 left = agreeTerm(expr.left, ctx);
                 right = agreeTerm(expr.right, ctx);
+                if (expr.op !== '==' && expr.op !== '!=') {
+                    return agreeOrder(expr, left, right);
+                }
                 // A Nat literal is read at the attribute's type, Int.
                 enc = left.literal && !right.literal ? right.enc : left.enc;
                 return '(' + RULES + (expr.op === '==' ? 'ag_eq ' : 'ag_ne ') + enc.enc + ' ' + enc.eqLaw + ' ' + left.proof + ' ' +
@@ -3488,6 +3636,16 @@
             }
         }
         return agreeBool(expr, ctx);
+    }
+
+    // `<`, `<=`, `>` or `>=` on integers: a literal is read at the other side's type, Int.
+    function agreeOrder(expr, left, right) {
+        var kind = left.literal && !right.literal ? right.enc.kind : left.enc.kind;
+        var other = left.literal && !right.literal ? left : right;
+        if (kind !== 'Int' || (other.enc.kind !== 'Int')) {
+            return notCovered('`' + expr.op + '` on values other than whole numbers');
+        }
+        return '(' + RULES + {'<': 'ag_lt ', '<=': 'ag_le ', '>': 'ag_gt ', '>=': 'ag_ge '}[expr.op] + left.proof + ' ' + right.proof + ')';
     }
 
     // A proof of `(B = true) ↔ Holds ...`, where B is what translateExpr writes for expr. Follows translateExpr.
@@ -3509,6 +3667,12 @@
                 return notCovered('a value that is not true or false, used as a condition');
             }
             return '(' + RULES + 'ag_flag ' + value.proof + ')';
+        }
+        if (expr.k === 'call' && expr.name === 'isInt') {
+            return '(' + RULES + 'ag_flag ' + agreeTerm(expr, ctx).proof + ')';
+        }
+        if (expr.k === 'bin' && ['<', '<=', '>', '>='].indexOf(expr.op) !== -1) {
+            return '(' + RULES + 'bg_decide ' + agreeOrder(expr, agreeTerm(expr.left, ctx), agreeTerm(expr.right, ctx)) + ')';
         }
         if (expr.k === 'call' && expr.name === 'isSet') {
             owner = expr.args[0] && expr.args[0].k === 'ptr' ? binderOf(ctx, expr.args[0].expr) : null;
@@ -3600,7 +3764,7 @@
                 '',
                 '/-- The generated ' + name + ' holds exactly when the rule does, in every model with the facts of ' + faithful + '. -/',
                 'theorem ' + leanIdent(constraint.name + '_agrees') + ' ' + meta + params + ' (_rf : ' + faithful + ' ' + args + ') :',
-                '    ' + name + ' checked ↔ ' + RULES + 'Holds _rM _rm _rd [checked._id.key] ' + leanIdent(constraint.name + '_rule') +
+                '    ' + name + ' checked ↔ ' + RULES + 'Holds _rM _rm _rd [.node checked._id.key] ' + leanIdent(constraint.name + '_rule') +
                     ' := by',
                 '  unfold ' + name + ' ' + leanIdent(constraint.name + '_rule'),
                 '  exact ' + proof,
@@ -3759,6 +3923,13 @@
             });
             return found;
         }
+        // A node's parent is the node of the checked part that lists it among its children.
+        var parents = {};
+        nodes.forEach(function (node) {
+            (node.children || []).forEach(function (childId) {
+                parents[childId] = node.id;
+            });
+        });
         var tree = treeDef('_rawTree', RULES + 'RawNode', nodes.map(function (node) {
             var kinds = attributeTypes(node.metaType);
             var attrs = Object.keys(node.attributes || {}).sort().map(function (name) {
@@ -3776,7 +3947,7 @@
             });
             return [idKey(node), '⟨' + listTerm(typeChain(types, node.metaType).map(leanString)) + ', ' +
                 listTerm((node.children || []).map(idNumber)) + ', ' + listTerm(attrs) + ', ' + listTerm(ptrs) + ', ' +
-                listTerm(sets) + '⟩'];
+                listTerm(sets) + ', ' + (parents[node.id] !== undefined ? '(some ' + idNumber(parents[node.id]) + ')' : 'none') + '⟩'];
         }));
         return [
             '/-! The checked part of the project as WebGME reports it, for `WebGMELean.Rules`. -/',
@@ -3880,7 +4051,7 @@
             var inverse = '(fun _i => (_fco _i)._id.key)';
             var args = '_rawMeta _raw ' + depth + (item.inv ? ' ' + inverse : '') + ' checkedModel';
             var agrees = leanIdent(item.name + '_agrees');
-            var holds = RULES + 'Holds _rawMeta _raw ' + depth + ' [checkedModel._id.key] ' + leanIdent(item.name + '_rule');
+            var holds = RULES + 'Holds _rawMeta _raw ' + depth + ' [.node checkedModel._id.key] ' + leanIdent(item.name + '_rule');
             lines.push('theorem ' + leanIdent(item.name + '_faithful_raw') + ' : ' + leanIdent(item.name + '_faithful') + ' ' +
                 args + ' := ⟨');
             if (!item.checks.length) {
@@ -3893,7 +4064,7 @@
             lines.push('⟩', '');
             var byMeaning = leanIdent(item.name + (verdicts[item.name] === 'holds' ? '_holds_by_meaning' : '_broken_by_meaning'));
             var fromText = leanIdent(item.name + (verdicts[item.name] === 'holds' ? '_holds_from_text' : '_broken_from_text'));
-            var heldBy = RULES + 'Holds _rawMeta _raw ' + depth + ' [checkedModel._id.key] _r';
+            var heldBy = RULES + 'Holds _rawMeta _raw ' + depth + ' [.node checkedModel._id.key] _r';
             if (verdicts[item.name] === 'holds') {
                 lines.push('theorem ' + byMeaning + ' : ' + holds + ' :=');
                 lines.push('  (' + agrees + ' ' + args + ' ' + leanIdent(item.name + '_faithful_raw') + ').mp ' +
@@ -4235,7 +4406,7 @@
         monolithic = prelude.concat(modelBody, constraintDefs, theorems);
         library = (theories.some(function (theory) { return theory.quantities; }) ? ['Always', 'Network'] : [])
             .concat(supports.length ? ['Argument'] : []).concat(usesOne(parsed.constraints) ? ['Coverage'] : [])
-            .concat(reaches.length ? ['Reach'] : []).concat(runs ? ['Runs'] : []);
+            .concat(reaches.length ? ['Reach'] : []).concat(runs ? ['Runs'] : []).concat(usesText(parsed.constraints) ? ['Text'] : []);
         theories.forEach(function (theory) {
             (theory.library || []).forEach(function (name) {
                 if (library.indexOf(name) === -1) {

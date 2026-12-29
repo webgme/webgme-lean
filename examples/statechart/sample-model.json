@@ -53,6 +53,7 @@
       "metaType": "Transition",
       "name": "RedToGreen",
       "attributes": {
+        "name": "RedToGreen",
         "event": "timer",
         "guard": ""
       },
@@ -69,6 +70,7 @@
       "metaType": "Transition",
       "name": "GreenToYellow",
       "attributes": {
+        "name": "GreenToYellow",
         "event": "timer",
         "guard": ""
       },
@@ -85,6 +87,7 @@
       "metaType": "Transition",
       "name": "YellowToRed",
       "attributes": {
+        "name": "YellowToRed",
         "event": "timer",
         "guard": ""
       },

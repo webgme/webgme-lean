@@ -8,3 +8,4 @@ import WebGMELean.RulesAgree
 import WebGMELean.RulesFacts
 import WebGMELean.Parse
 import WebGMELean.Structure
+import WebGMELean.Text

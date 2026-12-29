@@ -112,7 +112,8 @@ forall i in descendants(Input): exists f in descendants(Flow): f->dst == i
 | `T`, `descendants(T)`, `descendants(T, x)` | The elements of concept `T` directly in the scope, at any depth, or below `x` |
 | `x.attr`, `x->pointer`, `x[set]` | Attribute, pointer target, members of a set |
 | `x.children`, `x.parent`, `x.siblings` | Containment |
-| `all(x in C, r)`, `any(x in C, r)` | For every, at least one, over any collection: a set, children, siblings, `pointingTo(...)` |
+| `all(x in C, r)`, `any(x in C, r)` | For every, at least one, over any collection: a set, children, siblings, `pointingTo(...)`, `csvToStrings(...)` |
+| `csvToStrings(x.a)`, `isInt(x.a)`, `stringToInt(x.a)` | The names in a comma-separated text; whether a text is a whole number, and which |
 | `pointingTo(x, T, "p")` | The elements of concept `T` whose pointer `p` leads to `x` |
 | `and`, `or`, `not`, `implies`, `==`, `!=`, `<`, `<=`, `>`, `>=` | The usual operators |
 | `count(...)`, `isEmpty(...)`, `unique(T, attr)` | Number of elements, none, no value twice |

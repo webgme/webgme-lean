@@ -194,6 +194,13 @@ with and without a reference. Not yet: `one`, sets and `in`, `pointingTo`, `.sib
 `.parent`, `count`/`isEmpty`, `<`/`>`, `reachable`/`connected` helpers, reading through a pointer
 (`x->p.a`, `x->p->q`), a decimal compared with an integer, `always`/`never`/`eventually`.
 
+Later (Dec 28, 2026): covered also `.parent` (as a value, compared by ids or with another parent), `all`/`any` over
+`.children`, `.siblings` and `csvToStrings(...)`, `in` children or siblings, `<`/`<=`/`>`/`>=` on integers, and the text
+functions `isInt` and `stringToInt`. For that, a variable of `Rules.lean` holds a `Val` (`.node n`, or `.str s` over a list
+of texts) instead of a node id, and `RawNode` has the node's parent. Existing rules keep their meaning: their variables
+hold `.node n` where they held `n`. Still not covered: `count`/`isEmpty`, `pointingTo`, sets in `all`/`any`, the
+`reachable` helpers, reading through a pointer, a decimal with `<`, functions of a theory, continuous runs.
+
 Tests: `test/common/agree.spec.js` (the statechart example: 9 of 16 rules proved, the rest not covered
 with reasons; a GSN-like fixture with `supported` with and without a reference, `unique`, `isSet`,
 `null`, `where`; two planted mistakes, a comparison turned round and links followed backwards, are

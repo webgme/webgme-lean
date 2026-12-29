@@ -42,42 +42,42 @@ def refs1 : Coll := .children "Ref" (.var 1)
 def x : Term := .var 0
 
 -- `forall r in Ref: r->ref != null`: ref 4 has no target.
-theorem everyRefHasTarget : ¬ Holds M m 3 [0] (.all refs (.lit true) (.not (.noTarget x "ref"))) := by decide
+theorem everyRefHasTarget : ¬ Holds M m 3 [.node 0] (.all refs (.lit true) (.not (.noTarget x "ref"))) := by decide
 -- Null is set, but has no target: `exists r in Ref: isSet(r->alt) and r->alt == null`.
-theorem nullIsSet : Holds M m 3 [0] (.any refs (.lit true) (.and (.isSet x "alt") (.noTarget x "alt"))) := by decide
+theorem nullIsSet : Holds M m 3 [.node 0] (.any refs (.lit true) (.and (.isSet x "alt") (.noTarget x "alt"))) := by decide
 -- `forall r in Ref: isSet(r->alt)`: refs 3, 4 and 7 never set it.
-theorem unsetIsNotSet : ¬ Holds M m 3 [0] (.all refs (.lit true) (.isSet x "alt")) := by decide
+theorem unsetIsNotSet : ¬ Holds M m 3 [.node 0] (.all refs (.lit true) (.isSet x "alt")) := by decide
 -- A target outside the checked part has a target, but nothing can be read from it.
-theorem outsideHasTarget : Holds M m 3 [1, 0] (.not (.noTarget (.lit (.node 3)) "ref")) := by decide
+theorem outsideHasTarget : Holds M m 3 [.node 1, .node 0] (.not (.noTarget (.lit (.node 3)) "ref")) := by decide
 theorem outsideReadsNothing :
-    ¬ Holds M m 3 [0] (.all refs (.not (.noTarget x "ref")) (.eq (.attr (.ptr x "ref") "label") (.lit (.str "T")))) := by
+    ¬ Holds M m 3 [.node 0] (.all refs (.not (.noTarget x "ref")) (.eq (.attr (.ptr x "ref") "label") (.lit (.str "T")))) := by
   decide
-theorem outsideIsNotU : Holds M m 3 [0] (.all refs (.lit true) (.not (.eq (.attr (.ptr x "ref") "label") (.lit (.str "U"))))) := by
+theorem outsideIsNotU : Holds M m 3 [.node 0] (.all refs (.lit true) (.not (.eq (.attr (.ptr x "ref") "label") (.lit (.str "U"))))) := by
   decide
 -- Ref 7 leads to ref 2, which the META does not allow: no value, though the pointer has a target.
-theorem wrongTypeReadsNothing : ¬ Holds M m 3 [0] (.any refs (.lit true) (.any refs1 (.lit true) (.eq (.ptr (.var 1) "ref") (.var 0)))) := by
+theorem wrongTypeReadsNothing : ¬ Holds M m 3 [.node 0] (.any refs (.lit true) (.any refs1 (.lit true) (.eq (.ptr (.var 1) "ref") (.var 0)))) := by
   decide
 -- The same, with a META that lets `ref` lead anywhere: now ref 7 is read.
-theorem anyTypeIsRead : Holds { M with targets := fun _ _ => [] } m 3 [0]
+theorem anyTypeIsRead : Holds { M with targets := fun _ _ => [] } m 3 [.node 0]
     (.any refs (.lit true) (.any refs1 (.lit true) (.eq (.ptr (.var 1) "ref") (.var 0)))) := by
   decide
-theorem onlyRightTypeIsRead : Holds M m 3 [0] (.any (.children "Target" x) (.lit true) (.any refs1 (.lit true) (.eq (.ptr (.var 0) "ref") (.var 1)))) := by
+theorem onlyRightTypeIsRead : Holds M m 3 [.node 0] (.any (.children "Target" x) (.lit true) (.any refs1 (.lit true) (.eq (.ptr (.var 0) "ref") (.var 1)))) := by
   decide
 -- An unset attribute reads as its default: target 5 has label "".
-theorem defaultLabel : Holds M m 3 [0] (.any (.children "Target" x) (.lit true) (.eq (.attr x "label") (.lit (.str "")))) := by decide
+theorem defaultLabel : Holds M m 3 [.node 0] (.any (.children "Target" x) (.lit true) (.eq (.attr x "label") (.lit (.str "")))) := by decide
 -- An integer and a float compare by value.
-theorem numbers : Holds M m 3 [0] (.any (.children "Target" x) (.lit true) (.eq (.attr x "weight") (.lit (.int 2)))) := by decide
+theorem numbers : Holds M m 3 [.node 0] (.any (.children "Target" x) (.lit true) (.eq (.attr x "weight") (.lit (.int 2)))) := by decide
 -- `where` filters: every Ref with a target that can be read leads to a label "T".
-theorem whereFilters : Holds M m 3 [0]
+theorem whereFilters : Holds M m 3 [.node 0]
     (.all refs (.not (.eq (.ptr x "ref") (.lit .null))) (.eq (.attr (.ptr x "ref") "label") (.lit (.str "T")))) := by decide
 -- supported: goal 10 → 11 → solution 12; goal 15 leads only to reference 16, which counts only with `SupportRef->Ref`.
 def goalSupported : Rule := .supported x (.var 1) "SupportedBy" "Solution" none
-theorem goal10 : Holds M m 3 [10, 0] goalSupported := by decide
-theorem goal15 : ¬ Holds M m 3 [15, 0] goalSupported := by decide
+theorem goal10 : Holds M m 3 [.node 10, .node 0] goalSupported := by decide
+theorem goal15 : ¬ Holds M m 3 [.node 15, .node 0] goalSupported := by decide
 def viaReference : Rule := .supported x (.var 1) "SupportedBy" "Solution" (some ("SupportRef", "Ref"))
-theorem goal15ByReference : Holds M m 3 [15, 0] viaReference := by decide
-theorem allGoalsByReference : Holds M m 3 [0] (.all (.descendants "Goal" x) (.lit true) viaReference) := by decide
-theorem notAllGoals : ¬ Holds M m 3 [0] (.all (.descendants "Goal" x) (.lit true) goalSupported) := by decide
+theorem goal15ByReference : Holds M m 3 [.node 15, .node 0] viaReference := by decide
+theorem allGoalsByReference : Holds M m 3 [.node 0] (.all (.descendants "Goal" x) (.lit true) viaReference) := by decide
+theorem notAllGoals : ¬ Holds M m 3 [.node 0] (.all (.descendants "Goal" x) (.lit true) goalSupported) := by decide
 -- A link that leads nowhere supports nothing (docs/lean-encoding.md, "Support"): goal 19 has a link to solution 12, and
 -- link 20, whose dst is null. Without link 20, goal 19 is supported.
 def m2 : Model
@@ -92,33 +92,33 @@ def m2 : Model
 def m3 : Model
   | .kids 0 => .nodes [12, 18, 19]
   | q => m2 q
-theorem danglingLink : ¬ Holds M m2 3 [19, 0] goalSupported := by decide
-theorem withoutDangling : Holds M m3 3 [19, 0] goalSupported := by decide
+theorem danglingLink : ¬ Holds M m2 3 [.node 19, .node 0] goalSupported := by decide
+theorem withoutDangling : Holds M m3 3 [.node 19, .node 0] goalSupported := by decide
 -- A link to a node outside the checked part leads nowhere too.
 def m4 : Model
   | .ptr 20 "dst" => .node 99
   | q => m2 q
-theorem outsideLink : ¬ Holds M m4 3 [19, 0] goalSupported := by decide
+theorem outsideLink : ¬ Holds M m4 3 [.node 19, .node 0] goalSupported := by decide
 -- unique: the two targets have labels "T" and "" (the default); the refs all read "".
-theorem targetLabelsUnique : Holds M m 3 [0] (.unique (.children "Target" x) "label") := by decide
-theorem refLabelsNotUnique : ¬ Holds M m 3 [0] (.unique refs "label") := by decide
+theorem targetLabelsUnique : Holds M m 3 [.node 0] (.unique (.children "Target" x) "label") := by decide
+theorem refLabelsNotUnique : ¬ Holds M m 3 [.node 0] (.unique refs "label") := by decide
 -- `descendants` goes only as deep as asked.
-theorem depthZero : ¬ Holds M m 0 [0] (.any (.descendants "Goal" x) (.lit true) (.lit true)) := by decide
+theorem depthZero : ¬ Holds M m 0 [.node 0] (.any (.descendants "Goal" x) (.lit true) (.lit true)) := by decide
 
 -- `one`: exactly one target has label "T"; the refs all read "", so not exactly one does; with `where`, only target 5
 -- has an empty label.
-theorem oneLabelT : Holds M m 3 [0] (.one (.children "Target" x) (.lit true) (.eq (.attr x "label") (.lit (.str "T")))) := by
+theorem oneLabelT : Holds M m 3 [.node 0] (.one (.children "Target" x) (.lit true) (.eq (.attr x "label") (.lit (.str "T")))) := by
   decide
-theorem notOneEmptyRef : ¬ Holds M m 3 [0] (.one refs (.lit true) (.eq (.attr x "label") (.lit (.str "")))) := by decide
-theorem oneWhere : Holds M m 3 [0] (.one (.children "Target" x) (.eq (.attr x "label") (.lit (.str ""))) (.lit true)) := by
+theorem notOneEmptyRef : ¬ Holds M m 3 [.node 0] (.one refs (.lit true) (.eq (.attr x "label") (.lit (.str "")))) := by decide
+theorem oneWhere : Holds M m 3 [.node 0] (.one (.children "Target" x) (.eq (.attr x "label") (.lit (.str ""))) (.lit true)) := by
   decide
 -- `t in r[tags]`: ref 2 lists target 1 and a node outside the checked part among its tags.
 def m5 : Model
   | .set 2 "tags" => .nodes [1, 99]
   | q => m q
-theorem tagged : Holds M m5 3 [0] (.any (.children "Target" x) (.lit true) (.any refs1 (.lit true) (.inSet (.var 1) (.var 0) "tags"))) := by
+theorem tagged : Holds M m5 3 [.node 0] (.any (.children "Target" x) (.lit true) (.any refs1 (.lit true) (.inSet (.var 1) (.var 0) "tags"))) := by
   decide
-theorem notAllTagged : ¬ Holds M m5 3 [0] (.all (.children "Target" x) (.lit true) (.any refs1 (.lit true) (.inSet (.var 1) (.var 0) "tags"))) := by
+theorem notAllTagged : ¬ Holds M m5 3 [.node 0] (.all (.children "Target" x) (.lit true) (.any refs1 (.lit true) (.inSet (.var 1) (.var 0) "tags"))) := by
   decide
 
 -- Runs: chart 30 holds start 31, states 32 and 33, and steps 34 (31 -> 32, no event, so forced), 35 (32 -> 32),
@@ -140,17 +140,28 @@ def runsWith (p : WebGMELean.Runs.Progress) (l : WebGMELean.Runs.Loops) : RunsDe
   ⟨"Init", "Step", "State", some ("event", .str ""), p, l⟩
 def isEnd : Rule := .eq (.attr x "name") (.lit (.str "end"))
 -- The step that leads nowhere is no step: from 32 the runs go to 32 or 33.
-theorem stepsRead : (runGraph M m6 1 [30] (runsWith .events .kept) (.var 0)).steps = [(31, 32), (32, 32), (32, 33)] := by decide
-theorem forcedRead : (runGraph M m6 1 [30] (runsWith .events .kept) (.var 0)).forced = [(31, 32)] := by decide
+theorem stepsRead : (runGraph M m6 1 [.node 30] (runsWith .events .kept) (.var 0)).steps = [(31, 32), (32, 32), (32, 33)] := by decide
+theorem forcedRead : (runGraph M m6 1 [.node 30] (runsWith .events .kept) (.var 0)).forced = [(31, 32)] := by decide
 -- `always`: every reached state is a State; `never` the end: broken, since a run reaches it.
-theorem alwaysState : Holds M m6 1 [30] (.always (runsWith .events .kept) (.var 0) (.lit true)) := by decide
-theorem endReached : ¬ Holds M m6 1 [30] (.always (runsWith .events .kept) (.var 0) (.not isEnd)) := by decide
+theorem alwaysState : Holds M m6 1 [.node 30] (.always (runsWith .events .kept) (.var 0) (.lit true)) := by decide
+theorem endReached : ¬ Holds M m6 1 [.node 30] (.always (runsWith .events .kept) (.var 0) (.not isEnd)) := by decide
 -- `eventually` the end: a run round 32 breaks it, unless loops are fair or dropped; with `forced`, a run may wait at 32.
-theorem endKept : ¬ Holds M m6 1 [30] (.eventually (runsWith .events .kept) (.var 0) isEnd) := by decide
-theorem endFair : Holds M m6 1 [30] (.eventually (runsWith .events .fair) (.var 0) isEnd) := by decide
-theorem endDropped : Holds M m6 1 [30] (.eventually (runsWith .events .dropped) (.var 0) isEnd) := by decide
-theorem endForced : ¬ Holds M m6 1 [30] (.eventually (runsWith .forced .fair) (.var 0) isEnd) := by decide
-theorem endInTwo : ¬ Holds M m6 1 [30] (.eventually (runsWith (.steps 2) .kept) (.var 0) isEnd) := by decide
+theorem endKept : ¬ Holds M m6 1 [.node 30] (.eventually (runsWith .events .kept) (.var 0) isEnd) := by decide
+theorem endFair : Holds M m6 1 [.node 30] (.eventually (runsWith .events .fair) (.var 0) isEnd) := by decide
+theorem endDropped : Holds M m6 1 [.node 30] (.eventually (runsWith .events .dropped) (.var 0) isEnd) := by decide
+theorem endForced : ¬ Holds M m6 1 [.node 30] (.eventually (runsWith .forced .fair) (.var 0) isEnd) := by decide
+theorem endInTwo : ¬ Holds M m6 1 [.node 30] (.eventually (runsWith (.steps 2) .kept) (.var 0) isEnd) := by decide
+
+/-! Texts: a list of names, and whole numbers. -/
+
+theorem namesCut : WebGMELean.Text.csvToStrings " go, stop ,,reset" = ["go", "stop", "reset"] := by decide +kernel
+theorem noNames : WebGMELean.Text.csvToStrings "" = [] := by decide +kernel
+theorem wholeNumbers : WebGMELean.Text.isInt " -3 " && WebGMELean.Text.isInt "+4" && !WebGMELean.Text.isInt "1.5" && !WebGMELean.Text.isInt "" = true := by decide +kernel
+theorem numberRead : WebGMELean.Text.stringToInt " -3 " = -3 ∧ WebGMELean.Text.stringToInt "x" = 0 := by decide +kernel
+theorem everyName : Holds M m 3 [.node 0] (.allText (.csv (.lit (.str "a, b"))) (.not (.eq (.var 0) (.lit (.str ""))))) := by decide
+theorem someName : ¬ Holds M m 3 [.node 0] (.anyText (.csv (.lit (.str "a, b"))) (.eq (.var 0) (.lit (.str "c")))) := by decide
+theorem lessThan : Holds M m 3 [.node 0] (.lt (.toInt (.lit (.str "2"))) (.lit (.int 3))) := by decide
+theorem notLessThan : ¬ Holds M m 3 [.node 0] (.lt (.lit (.num 2.5)) (.lit (.int 2))) := by decide
 
 end RulesExamples
 
@@ -191,3 +202,11 @@ end RulesExamples
 #print axioms RulesExamples.endDropped
 #print axioms RulesExamples.endForced
 #print axioms RulesExamples.endInTwo
+#print axioms RulesExamples.namesCut
+#print axioms RulesExamples.noNames
+#print axioms RulesExamples.wholeNumbers
+#print axioms RulesExamples.numberRead
+#print axioms RulesExamples.everyName
+#print axioms RulesExamples.someName
+#print axioms RulesExamples.lessThan
+#print axioms RulesExamples.notLessThan

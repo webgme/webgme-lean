@@ -32,6 +32,12 @@ constraint H
 forall t in Tank: t.level == 2.0 or t.name == \"say \\\"hi\\\"\"
 constraint I
 forall t in Tank: t.level < 2
+constraint J
+forall t in Tank: t.parent == t.parent and all(n in csvToStrings(t.name), n != \"\") and any(c in t.children, t in c.siblings)
+constraint K
+forall t in Tank: isInt(t.name) implies stringToInt(t.name) >= 1
+constraint L
+forall t in Tank: count(Tank) > 0
 "
 
 /-- A rule, its `where`, a `define` with a parameter, a decimal, and a pointer without a target. -/
@@ -75,8 +81,23 @@ theorem readH : ruleOf doc "H" none = some (.all (.children "Tank" (.var 0)) (.l
     (.or (.eq (.attr (.var 0) "level") (.lit (.int 2))) (.eq (.attr (.var 0) "name") (.lit (.str "say \"hi\""))))) := by
   decide +kernel
 
-/-- `<` is not a form the meaning covers: no rule. -/
-theorem readI : ruleOf doc "I" none = none := by decide +kernel
+/-- `<` on numbers. -/
+theorem readI : ruleOf doc "I" none = some (.all (.children "Tank" (.var 0)) (.lit true)
+    (.lt (.attr (.var 0) "level") (.lit (.int 2)))) := by decide +kernel
+
+/-- `.parent`, a list of texts, children and siblings: the text is variable 0 inside `all`. -/
+theorem readJ : ruleOf doc "J" none = some (.all (.children "Tank" (.var 0)) (.lit true)
+    (.and (.and (.eq (.parent (.var 0)) (.parent (.var 0)))
+      (.allText (.csv (.attr (.var 0) "name")) (.not (.eq (.var 0) (.lit (.str ""))))))
+      (.any (.kids (.var 0)) (.lit true) (.inColl (.var 1) (.siblings (.var 0)))))) := by decide +kernel
+
+/-- `isInt`, `stringToInt`, and `>=` as `<=` turned round. -/
+theorem readK : ruleOf doc "K" none = some (.all (.children "Tank" (.var 0)) (.lit true)
+    (.implies (.eq (.isInt (.attr (.var 0) "name")) (.lit (.bool true)))
+      (.le (.lit (.int 1)) (.toInt (.attr (.var 0) "name"))))) := by decide +kernel
+
+/-- `count` is not a form the meaning covers: no rule. -/
+theorem readL : ruleOf doc "L" none = none := by decide +kernel
 
 /-- A rule set with an error is not read at all. -/
 theorem unclosed : ruleOf "constraint A\nforall t in Tank: t.name == \"x" "A" none = none := by decide +kernel
@@ -97,6 +118,9 @@ theorem selfUse : ruleOf "define f() = f()\nconstraint A\nf()" "A" none = none :
 #print axioms readG
 #print axioms readH
 #print axioms readI
+#print axioms readJ
+#print axioms readK
+#print axioms readL
 #print axioms unclosed
 #print axioms defineTwice
 #print axioms defineBuiltIn

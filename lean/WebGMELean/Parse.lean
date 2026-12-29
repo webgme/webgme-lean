@@ -19,7 +19,9 @@ It reads as that parser does, then as `src/common/leanCheck.js` turns the parsed
 - `connectedStd(a, b, C, directed)` as `exists c in descendants(C): c->src == a and c->dst == b`, and with `undirected`
   also the other way;
 - `always P`, `never P` (as `always not P`) and `eventually P`, written as the whole rule, over the runs that `runs`
-  declares: the name of the state, as the theory of the language says it, and which runs count.
+  declares: the name of the state, as the theory of the language says it, and which runs count;
+- `x.parent`, `all`/`any` over `x.children`, `x.siblings` or `csvToStrings(t)`, `in` children or siblings, `<`, `<=`, `>`
+  and `>=` (`s > t` as `t < s`), `isInt(t)` and `stringToInt(t)`.
 
 Anything else gives `none`. The scope of the rule set is variable 0 of the rule.
 -/
@@ -341,7 +343,8 @@ def pDoc : Nat → List Tok → List Define → List (String × Expr) → Option
 /-- Names that a `define` may not take. -/
 def builtIn : List String :=
   ["count", "sum", "isEmpty", "unique", "descendants", "supported", "pointingTo", "reachableStd", "reachableBy",
-    "connectedStd", "all", "any", "children", "parent", "siblings", "always", "never", "eventually", "one", "isSet"] ++ keywords
+    "connectedStd", "all", "any", "children", "parent", "siblings", "always", "never", "eventually", "one", "isSet",
+    "csvToStrings", "isInt", "stringToInt"] ++ keywords
 
 def distinct (l : List String) : Bool := l.length == l.eraseDups.length
 
@@ -409,9 +412,12 @@ def term (defs : List Define) : Nat → Expr → Env → Nat → Option Term
     | .num t => (number t).map .lit
     | .bool b => some (.lit (.bool b))
     | .attr a name =>
-      if ["parent", "children", "siblings"].contains name then none
+      if name == "parent" then do pure (.parent (← term defs n a env depth))
+      else if ["children", "siblings"].contains name then none
       else do pure (.attr (← term defs n a env depth) name)
     | .ptr a p => do pure (.ptr (← term defs n a env depth) p)
+    | .call "isInt" [a] => do pure (.isInt (← term defs n a env depth))
+    | .call "stringToInt" [a] => do pure (.toInt (← term defs n a env depth))
     | _ => none
 
 /-- Whether the value is that of a pointer, which may have no target. -/
@@ -463,6 +469,13 @@ def collArg (defs : List Define) (n : Nat) (e : Expr) (env : Env) (depth : Nat) 
     | _ => none
   | _ => none
 
+/-- `x.children` or `x.siblings`, as what `in`, `all` and `any` range over. -/
+def kinColl (defs : List Define) (n : Nat) (e : Expr) (env : Env) (depth : Nat) : Option Coll :=
+  match whnf defs n e env with
+  | some (.attr a "children", ae) => (term defs n a ae depth).map .kids
+  | some (.attr a "siblings", ae) => (term defs n a ae depth).map .siblings
+  | _ => none
+
 -- Names that no text can write, for the variables of `connectedStd`.
 def hidden (s : String) : String := String.ofList ('\x00' :: s.toList)
 
@@ -485,6 +498,22 @@ def rule (defs : List Define) : Nat → Expr → Env → Nat → Option Rule
       | "exists" => some (.any c w b)
       | "one" => some (.one c w b)
       | _ => none
+    | .over q x c body => do
+      let inner := (x, Bind.level depth) :: env
+      let b ← rule defs n body inner (depth + 1)
+      match whnf defs n c env with
+      | some (.call "csvToStrings" [t], te) => do
+        let t ← term defs n t te depth
+        match q with
+        | "forall" => some (.allText (.csv t) b)
+        | "exists" => some (.anyText (.csv t) b)
+        | _ => none
+      | _ => do
+        let k ← kinColl defs n c env depth
+        match q with
+        | "forall" => some (.all k (.lit true) b)
+        | "exists" => some (.any k (.lit true) b)
+        | _ => none
     | .bin "and" l r => do pure (.and (← rule defs n l env depth) (← rule defs n r env depth))
     | .bin "or" l r => do pure (.or (← rule defs n l env depth) (← rule defs n r env depth))
     | .bin "implies" l r => do pure (.implies (← rule defs n l env depth) (← rule defs n r env depth))
@@ -508,7 +537,11 @@ def rule (defs : List Define) : Nat → Expr → Env → Nat → Option Rule
           match whnf defs n index se with
           | some (.str name, _) => do pure (.inSet (← term defs n l env depth) (← term defs n s se depth) name)
           | _ => none
-        | _ => none
+        | _ => do pure (.inColl (← term defs n l env depth) (← kinColl defs n r env depth))
+      else if op == "<" then do pure (.lt (← term defs n l env depth) (← term defs n r env depth))
+      else if op == ">" then do pure (.lt (← term defs n r env depth) (← term defs n l env depth))
+      else if op == "<=" then do pure (.le (← term defs n l env depth) (← term defs n r env depth))
+      else if op == ">=" then do pure (.le (← term defs n r env depth) (← term defs n l env depth))
       else none
     | .call "isSet" [a] =>
       match whnf defs n a env with
@@ -546,6 +579,7 @@ def rule (defs : List Define) : Nat → Expr → Env → Nat → Option Rule
     | .attr _ name =>
       if ["parent", "children", "siblings"].contains name then none
       else do pure (.eq (← term defs n e env depth) (.lit (.bool true)))
+    | .call "isInt" [_] => do pure (.eq (← term defs n e env depth) (.lit (.bool true)))
     | _ => none
 
 /-- How deep a rule's reading may go: more than any rule set that is read in full needs. -/
