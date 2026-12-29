@@ -1,4 +1,5 @@
 import WebGMELean.Rules
+import WebGMELean.Rename
 /-! What `WebGMELean.Rules.Holds` says on a small model, one reading rule at a time (test/common/rules.spec.js). -/
 namespace RulesExamples
 open WebGMELean.Rules
@@ -163,6 +164,10 @@ theorem someName : ¬ Holds M m 3 [.node 0] (.anyText (.csv (.lit (.str "a, b"))
 theorem lessThan : Holds M m 3 [.node 0] (.lt (.toInt (.lit (.str "2"))) (.lit (.int 3))) := by decide
 theorem notLessThan : ¬ Holds M m 3 [.node 0] (.lt (.lit (.num 2.5)) (.lit (.int 2))) := by decide
 
+/-! A rename in the metamodel, carried through the model, keeps what a renamed rule means (WebGMELean.Rename). -/
+theorem renameKeepsMeaning {ρ : Renaming} {M M' : Meta} {m m' : Model} (h : Renamed ρ M M' m m') (d : Nat) (r : Rule)
+    (env : List Val) : Holds M' m' d env (ρ.rule r) ↔ Holds M m d env r := h.holds_iff d r env
+
 end RulesExamples
 
 #print axioms RulesExamples.everyRefHasTarget
@@ -210,3 +215,4 @@ end RulesExamples
 #print axioms RulesExamples.someName
 #print axioms RulesExamples.lessThan
 #print axioms RulesExamples.notLessThan
+#print axioms RulesExamples.renameKeepsMeaning

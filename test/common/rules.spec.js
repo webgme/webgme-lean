@@ -22,7 +22,7 @@ describe('what a rule means (WebGMELean.Rules)', function () {
         if (!fs.existsSync(path.join(LEAN_DIR, 'lean-toolchain'))) {
             this.skip();
         }
-        assert.strictEqual(spawnSync('lake', ['build', 'WebGMELean.Rules'], {cwd: LEAN_DIR}).status, 0);
+        assert.strictEqual(spawnSync('lake', ['build', 'WebGMELean.Rules', 'WebGMELean.Rename'], {cwd: LEAN_DIR}).status, 0);
     });
 
     function accepts(file, prefix, least) {
