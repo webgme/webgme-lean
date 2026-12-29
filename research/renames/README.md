@@ -24,6 +24,9 @@ Text in quotes in a rule is data and is not renamed.
 renamed with WebGME's own `metaConceptRename`. Concepts kept their GUIDs; each model's data equals the old data renamed;
 10 rules rewritten by the same map give the same verdicts and the same broken elements on both models, all proved, all
 translation-checked and proved from the meaning.
+The spike also renamed `dst`, which the theorem's conditions leave out: its rules use neither `supported` nor runs, so it
+makes no difference there, but the theorem as stated does not cover that rename. Weakening the condition to rules
+without `supported` and runs is possible.
 
 **Not done yet.**
 - Per model: rename the raw table (`RawNode`) and have the kernel check that the new table is the old one renamed, so the
