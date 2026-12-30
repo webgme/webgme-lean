@@ -746,10 +746,89 @@ function createLanguageServer(language) {
     };
 }
 
+/**
+ * The META as WebGME's META check (`checkNode`, metarules.js) reads it, for lean/WebGMELean/Metamodel.lean: per concept,
+ * by path, what `getJsonMeta` reports (children, pointers and sets with their targets and bounds, attribute
+ * descriptors, aspects), its base and its mixins. Bases outside the META are concepts too, with no rules, as a node's
+ * concepts go through them.
+ *
+ * @param {object} core - WebGME core of the loaded commit
+ * @param {object} node - any node in that commit
+ * @return {object} path to concept
+ */
+function readMetaRules(core, node) {
+    var metaNodes = core.getAllMetaNodes(node);
+    var concepts = {};
+    function items(rule) {
+        rule = rule || {items: [], minItems: [], maxItems: []};
+        return (rule.items || []).map(function (target, i) {
+            return {target: target, min: Number(rule.minItems[i]), max: Number(rule.maxItems[i])};
+        });
+    }
+    function add(conceptNode) {
+        var conceptPath = core.getPath(conceptNode);
+        var base;
+        var json;
+        if (concepts[conceptPath]) {
+            return;
+        }
+        base = core.getBase(conceptNode);
+        concepts[conceptPath] = {name: core.getAttribute(conceptNode, 'name'), base: base ? core.getPath(base) : null,
+            mixins: [], children: [], rels: {}, attrs: {}, aspects: [], inMeta: !!metaNodes[conceptPath]};
+        if (metaNodes[conceptPath]) {
+            json = core.getJsonMeta(conceptNode);
+            Object.assign(concepts[conceptPath], {
+                mixins: core.getMixinPaths(conceptNode),
+                children: items(json.children),
+                rels: Object.keys(json.pointers || {}).sort().reduce(function (rels, name) {
+                    var rule = json.pointers[name];
+                    rels[name] = {items: items(rule), max: typeof rule.max === 'number' ? rule.max : null};
+                    return rels;
+                }, {}),
+                attrs: Object.keys(json.attributes || {}).sort().reduce(function (attrs, name) {
+                    var meta = json.attributes[name] || {};
+                    attrs[name] = {type: String(meta.type || ''), enum: Array.isArray(meta.enum) ? meta.enum.slice() : null,
+                        min: typeof meta.min === 'number' ? meta.min : null, max: typeof meta.max === 'number' ? meta.max : null,
+                        regexp: typeof meta.regexp === 'string' && meta.regexp !== '' ? meta.regexp : null,
+                        readonly: meta.readonly === true};
+                    return attrs;
+                }, {}),
+                aspects: Object.keys(json.aspects || {}).sort()
+            });
+        }
+        if (base) {
+            add(base);
+        }
+    }
+    Object.keys(metaNodes).forEach(function (metaPath) {
+        add(metaNodes[metaPath]);
+    });
+    return concepts;
+}
+
+/**
+ * What `checkNode` reads of a node beyond its relations and attribute values: its concept (META type), whether it is
+ * the root or a library root (not checked), in the META, the attributes with a value of its own, and its crosscuts.
+ */
+function nodeMetaFacts(core, node) {
+    var metaType = core.getMetaType(node);
+    return {
+        concept: metaType ? core.getPath(metaType) : null,
+        skip: core.getPath(node) === '' || core.isLibraryRoot(node) === true,
+        isMeta: core.isMetaNode(node) === true,
+        own: (core.getOwnAttributeNames(node) || []).slice().sort(),
+        crossCuts: (core.getRegistry(node, 'CrossCuts') || []).map(function (crossCut) {
+            return crossCut && crossCut.SetID;
+        }).filter(function (name) { return typeof name === 'string'; }).sort()
+    };
+}
+
 var api = {
     buildLanguage: buildLanguage,
     assignKeys: assignKeys,
     withKeys: withKeys,
+    readMetaRules: readMetaRules,
+    nodeMetaFacts: nodeMetaFacts,
     createLanguageServer: createLanguageServer
 };
 

@@ -1,0 +1,3 @@
+constraintset Spike for StateChart
+constraint SrcSet [error]
+forall t in Transition: t->src != null

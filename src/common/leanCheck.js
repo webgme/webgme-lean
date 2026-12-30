@@ -3913,142 +3913,297 @@
 
     var METAMODEL = 'WebGMELean.Metamodel.';
 
-    // The META as `WebGMELean.Metamodel` reads it: per concept, by number, what the language definition lists for it,
-    // and per node the number of its concept. Nothing here is computed from bases: Lean works out what is inherited.
-    function emitMetaDecls(types, nodes) {
-        var names = Object.keys(types).sort();
-        var number = {};
-        var mixinCount = 0;
-        if (!types.FCO) {
-            names.unshift('FCO');
+    // A value as WebGME stores it, as `WebGMELean.Metamodel.JsVal`.
+    function jsValTerm(value) {
+        if (typeof value === 'string') {
+            return '(.str ' + leanString(value) + ')';
         }
-        names.forEach(function (name, i) {
-            number[name] = i;
-        });
-        function concept(name) {
-            if (number[name] === undefined) {
-                throw new Error('The META names a concept it does not define: ' + name + '.');
-            }
-            return String(number[name]);
+        if (typeof value === 'number') {
+            return '(.num ' + leanString(String(value)) + ')';
         }
-        function optional(value) {
-            return value === null || value === undefined ? 'none' : '(some ' + Number(value) + ')';
+        if (typeof value === 'boolean') {
+            return '(.bool ' + value + ')';
         }
-        function bounds(min, max) {
-            return '⟨' + (Number(min) > 0 ? Number(min) : 0) + ', ' + optional(max) + '⟩';
-        }
-        var decls = names.map(function (name) {
-            var type = types[name] || {};
-            var base = name === 'FCO' ? null : (type.baseType || 'FCO');
-            var mixins = (type.mixins || []).filter(function (mixin) { return number[mixin] !== undefined; });
-            mixinCount += mixins.length;
-            return [number[name], '⟨' + leanString(name) + ', ' +
-                (base && number[base] !== undefined ? '(some ' + number[base] + ')' : 'none') + ', ' +
-                listTerm(mixins.map(concept)) + ', ' +
-                listTerm((type.containments || []).filter(function (item) { return item.childType; }).map(function (item) {
-                    return '(' + concept(item.childType) + ', ' + bounds(item.min, item.max) + ')';
-                })) + ', ' + optional(type.childMin) + ', ' + optional(type.childMax) + ', ' +
-                listTerm((type.pointers || []).map(function (pointer) {
-                    return '(' + leanString(pointer.name) + ', ' + listTerm((pointer.targetTypes || []).map(concept)) + ')';
-                })) + ', ' +
-                listTerm((type.sets || []).map(function (set) {
-                    return '(' + leanString(set.name) + ', ' + bounds(set.min, set.max) + ', ' +
-                        listTerm((set.members || []).map(function (member) {
-                            return '(' + concept(member.memberType) + ', ' + bounds(member.min, member.max) + ')';
-                        })) + ')';
-                })) + '⟩'];
-        });
-        return treeDef('_declTree', METAMODEL + 'Decl', decls) +
-            'def _mm : ' + METAMODEL + 'Meta := ⟨_declTree.find, ' + (names.length + mixinCount + 2) + '⟩\n\n' +
-            treeDef('_conceptTree', 'Nat', nodes.filter(function (node) {
-                return number[node.metaType] !== undefined;
-            }).map(function (node) {
-                return [idKey(node), String(number[node.metaType])];
-            }));
+        return '(.other ' + leanString(String(value)) + ')';
     }
 
     /**
-     * What the META rules mean (docs/lean-encoding.md): per node of the checked model, the verdict its generated META
-     * rules gave, now derived from `WebGMELean.Metamodel.nodeOk` on the model as WebGME reports it. A node whose META
-     * theorems were all proved must meet `nodeOk`, one with a refused theorem must not. Returns null when no node has
-     * a verdict.
+     * The tables of the META check (lean/WebGMELean/Metamodel.lean): the concepts as WebGME's core reports them
+     * (metaLanguage.readMetaRules), by number; the nodes of the checked part with what `checkNode` reads of them; the
+     * concept of every node they lead to. Nothing here comes from the generated structures.
      *
-     * @param {object} program - from buildProgram
-     * @param {object} results - from theoremResults, of the check of the model
+     * @param {object} meta - {concepts, facts: node id to metaLanguage.nodeMetaFacts, typeOf: path to concept path}
+     * @param {object[]} nodes - the described nodes of the checked part
      */
-    function metaMeaningModule(program, results) {
-        var status = {};
-        var nodes = [];
-        var lines;
-        if (!program.metaMeaning) {
-            return null;
-        }
-        (results.theorems || []).forEach(function (theorem) {
-            status[theorem.name] = theorem.status;
+    function emitMetaTables(meta, nodes) {
+        var paths = Object.keys(meta.concepts).sort();
+        var number = {};
+        var entries = 0;
+        var byId = {};
+        paths.forEach(function (conceptPath, i) {
+            number[conceptPath] = i;
         });
-        program.metaMeaning.nodes.forEach(function (node) {
-            var verdicts = node.theorems.map(function (name) { return status[name]; });
-            if (!verdicts.length || verdicts.every(function (verdict) { return verdict === 'proved'; })) {
-                nodes.push({id: node.id, term: node.term, verdict: 'holds'});
-            } else if (verdicts.every(function (verdict) { return verdict === 'proved' || verdict === 'failed'; })) {
-                nodes.push({id: node.id, term: node.term, verdict: 'broken'});
+        nodes.forEach(function (node) {
+            byId[node.id] = node;
+        });
+        function conceptOf(conceptPath) {
+            return number[conceptPath] === undefined ? paths.length : number[conceptPath];
+        }
+        function optional(value, term) {
+            return value === null || value === undefined ? 'none' : '(some ' + term(value) + ')';
+        }
+        function items(list) {
+            return listTerm(list.map(function (item) {
+                return '⟨' + optional(number[item.target], String) + ', ' + intTerm(item.min) + ', ' + intTerm(item.max) + '⟩';
+            }));
+        }
+        function intTerm(value) {
+            var n = isFinite(value) ? Math.trunc(value) : -1;
+            return n < 0 ? '(' + n + ')' : String(n);
+        }
+        var decls = paths.map(function (conceptPath) {
+            var concept = meta.concepts[conceptPath];
+            var mixins = (concept.mixins || []).filter(function (mixin) { return number[mixin] !== undefined; });
+            entries += mixins.length + (concept.base ? 1 : 0);
+            return [number[conceptPath], '⟨' + leanString(concept.name || '') + ', ' +
+                optional(number[concept.base], String) + ', ' + listTerm(mixins.map(function (mixin) {
+                    return String(number[mixin]);
+                })) + ', ' + items(concept.children || []) + ', ' +
+                listTerm(Object.keys(concept.rels || {}).sort().map(function (name) {
+                    var rel = concept.rels[name];
+                    return '(' + leanString(name) + ', ⟨' + items(rel.items) + ', ' + optional(rel.max, intTerm) + '⟩)';
+                })) + ', ' +
+                listTerm(Object.keys(concept.attrs || {}).sort().map(function (name) {
+                    var attr = concept.attrs[name];
+                    return '(' + leanString(name) + ', ⟨' + leanString(attr.type) + ', ' +
+                        optional(attr.enum, function (values) { return listTerm(values.map(jsValTerm)); }) + ', ' +
+                        optional(attr.min, function (value) { return leanString(String(value)); }) + ', ' +
+                        optional(attr.max, function (value) { return leanString(String(value)); }) + ', ' +
+                        optional(attr.regexp, leanString) + ', ' + (attr.readonly ? 'true' : 'false') + '⟩)';
+                })) + ', ' + listTerm((concept.aspects || []).map(leanString)) + '⟩'];
+        });
+        var checked = nodes.filter(function (node) { return meta.facts[node.id]; });
+        var info = checked.map(function (node) {
+            var facts = meta.facts[node.id];
+            return [idKey(node), '⟨' + conceptOf(facts.concept) + ', ' + facts.skip + ', ' + facts.isMeta + ', ' +
+                listTerm((node.children || []).map(idNumber)) + ', ' +
+                listTerm(Object.keys(node.pointers || {}).sort().filter(function (name) {
+                    return node.pointers[name] !== undefined;
+                }).map(function (name) {
+                    var target = node.pointers[name];
+                    return '(' + leanString(name) + ', ' + (target === null ? 'none' : '(some ' + idNumber(target) + ')') + ')';
+                })) + ', ' +
+                listTerm(Object.keys(node.sets || {}).sort().map(function (name) {
+                    return '(' + leanString(name) + ', ' + listTerm((node.sets[name] || []).map(idNumber)) + ')';
+                })) + ', ' +
+                listTerm(Object.keys(node.attributes || {}).sort().filter(function (name) {
+                    return node.attributes[name] !== undefined;
+                }).map(function (name) {
+                    return '(' + leanString(name) + ', ' + jsValTerm(node.attributes[name]) + ')';
+                })) + ', ' + listTerm(facts.own.map(leanString)) + ', ' + listTerm(facts.crossCuts.map(leanString)) + '⟩'];
+        });
+        var types = {};
+        checked.forEach(function (node) {
+            types[node.id] = conceptOf(meta.facts[node.id].concept);
+        });
+        Object.keys(meta.typeOf || {}).forEach(function (nodePath) {
+            if (types[nodePath] === undefined && meta.typeOf[nodePath] !== null && number[meta.typeOf[nodePath]] !== undefined &&
+                    Object.prototype.hasOwnProperty.call(guids, nodePath)) {
+                types[nodePath] = number[meta.typeOf[nodePath]];
             }
         });
-        if (!nodes.length) {
-            return null;
-        }
-        lines = ['import WebGMELean.Metamodel', '', 'namespace ' + program.namespace, '',
-            'set_option maxRecDepth 100000', 'set_option maxHeartbeats 0', ''].concat(TREE_PRELUDE,
-            program.metaMeaning.raw.split('\n'), program.metaMeaning.decls.split('\n'), ['']);
-        nodes.forEach(function (node) {
-            node.theorem = '_meta_' + (node.term === 'checkedModel' ? 'checked' : node.term);
-            node.line = lines.length + 1;
-            lines.push('theorem ' + leanIdent(node.theorem) + ' : ' + METAMODEL + 'nodeOk _mm _rawTree.find _conceptTree.find ' +
-                idNumber(node.id) + ' = ' + (node.verdict === 'holds' ? 'true' : 'false') + ' := by decide');
-            lines.push('#print axioms ' + leanIdent(node.theorem));
+        return {
+            source: treeDef('_declTree', METAMODEL + 'Decl', decls) +
+                'def _mm : ' + METAMODEL + 'Meta := ⟨_declTree.find, ' + (paths.length + entries + 2) + '⟩\n\n' +
+                treeDef('_infoTree', METAMODEL + 'MNode', info) +
+                treeDef('_typeTree', 'Nat', Object.keys(types).map(function (nodePath) {
+                    return [nodePath, String(types[nodePath])];
+                })) +
+                'def _metaKeys : List Nat := ' + listTerm(checked.map(function (node) { return idNumber(node.id); })) + '\n',
+            nodes: checked.map(function (node) {
+                return {id: node.id, name: node.name || '', concept: meta.facts[node.id].concept};
+            }),
+            concepts: meta.concepts,
+            // Names of the nodes outside the checked part, for messages.
+            names: meta.names || {}
+        };
+    }
+
+    var META_LINE = 'WEBGME_META';
+
+    /**
+     * The modules of the META check. `facts`: the tables (Generated.MetaFacts). `eval`: prints each node's violations
+     * as Lean finds them by evaluation, which is not a proof; `theorems` (metaTheoremModule) then states exactly
+     * those, and the kernel checks them.
+     */
+    function metaModules(program) {
+        var ns = program.namespace;
+        var call = METAMODEL + 'violations _mm _infoTree.find _typeTree.find';
+        return {
+            facts: ['import WebGMELean.Metamodel', '', 'namespace ' + ns, '', 'set_option maxRecDepth 100000', ''].concat(
+                TREE_PRELUDE, [program.meta.source, 'end ' + ns, '']).join('\n'),
+            eval: ['import Generated.MetaFacts', '', 'namespace ' + ns, '', 'set_option maxRecDepth 100000', '',
+                '#eval _metaKeys.forM fun k => do',
+                '  let vs := ' + call + ' k',
+                '  for v in vs do IO.println s!"' + META_LINE + ' {k} {(repr v).pretty 1000000}"',
+                '  IO.println s!"' + META_LINE + '_END {k} {vs.length}"',
+                '', 'end ' + ns, ''].join('\n')
+        };
+    }
+
+    // Lean's printing of a string literal back to its text.
+    function unquoteLean(text) {
+        return JSON.parse('"' + text.replace(/\\x([0-9a-fA-F]{2})/g, '\\u00$1').replace(/\\u\{([0-9a-fA-F]+)\}/g,
+            function (all, hex) { return String.fromCodePoint(parseInt(hex, 16)).replace(/"/g, '\\"'); }) + '"');
+    }
+
+    /**
+     * Per node, the violations the evaluation printed, as Lean terms and as parts, keyed by node id. Null for a node
+     * whose list did not end (the run stopped).
+     */
+    function readMetaEval(program, output) {
+        var byKey = {};
+        var ends = {};
+        var idOfKey = {};
+        program.meta.nodes.forEach(function (node) {
+            idOfKey[BigInt('0x' + idHex(node.id)).toString()] = node.id;
         });
-        lines.push('', 'end ' + program.namespace, '');
+        String(output || '').split('\n').forEach(function (line) {
+            var match = new RegExp('^' + META_LINE + ' (\\d+) (.*)$').exec(line);
+            var end = new RegExp('^' + META_LINE + '_END (\\d+) (\\d+)$').exec(line);
+            if (match) {
+                (byKey[match[1]] = byKey[match[1]] || []).push(match[2]);
+            } else if (end) {
+                ends[end[1]] = Number(end[2]);
+            }
+        });
+        var found = {};
+        Object.keys(idOfKey).forEach(function (key) {
+            var list = byKey[key] || [];
+            found[idOfKey[key]] = ends[key] === list.length ? list : null;
+        });
+        return found;
+    }
+
+    // One violation, from Lean's printing of it: its kind and arguments.
+    function violationParts(term) {
+        var kind = (/Violation\.(\w+)/.exec(term) || [])[1] || '';
+        var strings = [];
+        var rest = term.replace(/"((?:[^"\\]|\\.)*)"/g, function (all, inner) {
+            strings.push(unquoteLean(inner));
+            return '""';
+        });
+        var place = /Place\.(pointer|set|children)/.exec(rest);
+        // Node keys are GUIDs as numbers, too large for a JavaScript number: kept as digits.
+        var numbers = rest.replace(/^[^ ]*/, '').replace(/\([^()]*Place[^()]*\)/, '').match(/-?\d+/g) || [];
+        return {kind: kind, place: place ? place[1] : null, strings: strings, numbers: numbers};
+    }
+
+    // What a violation says, in the words of WebGME's META check where it has them.
+    function violationText(program, node, parts, pathOfKey, nodesById) {
+        var concept = program.meta.concepts[node.concept] || {};
+        var name = parts.strings[0];
+        function nodeLabel(key) {
+            var nodePath = pathOfKey[key];
+            var other = nodePath && nodesById[nodePath];
+            var otherName = other ? other.name : program.meta.names[nodePath];
+            return '"' + (otherName !== undefined ? otherName : nodePath || key) + '" [' + (nodePath || key) + ']';
+        }
+        function where() {
+            return parts.place === 'pointer' ? '"' + name + '" target' : parts.place === 'set' ? '"' + name + '"-members' :
+                'children';
+        }
+        function itemName(index) {
+            var list = parts.place === 'children' ? concept.children : ((concept.rels || {})[name] || {}).items;
+            var item = (list || [])[Number(index)];
+            var target = item && program.meta.concepts[item.target];
+            return target ? target.name : item ? item.target : '?';
+        }
+        switch (parts.kind) {
+        case 'unknownConcept': return 'Its concept is not in the META.';
+        case 'tooDeep': return 'Its bases and mixins could not be followed to the end.';
+        case 'illegalPointer': return 'Illegal pointer "' + name + '".';
+        case 'illegalSet': return 'Illegal set "' + name + '".';
+        case 'illegalNode':
+            return 'Illegal node ' + nodeLabel(parts.numbers[0]) + (parts.place === 'pointer' ? ' as ' : ' among ') + where() + '.';
+        case 'unknownNode':
+            return 'The concept of ' + nodeLabel(parts.numbers[0]) + ', among its ' + where() + ', was not read.';
+        case 'fewer':
+            return 'Fewer ' + where() + ' (' + itemName(parts.numbers[0]) + ') than needed - there should be ' + parts.numbers[1] +
+                ' but only ' + parts.numbers[2] + ' found.';
+        case 'more':
+            return 'More ' + where() + ' (' + itemName(parts.numbers[0]) + ') than allowed - there can only be ' + parts.numbers[1] +
+                ' but ' + parts.numbers[2] + ' found.';
+        case 'illegalAttribute': return 'Illegal attribute "' + name + '".';
+        case 'readOnly': return 'Read-only attribute "' + name + '" value has been set for a non-meta node!';
+        case 'invalidValue':
+            return 'Attribute "' + name + '" has invalid value "' + String((nodesById[node.id].attributes || {})[name]) + '".';
+        case 'regexpNotCovered':
+            return 'Attribute "' + name + '": its regular expression uses syntax that Lean does not read yet, so its value ' +
+                'was not checked.';
+        default: return 'META violation ' + parts.kind + '.';
+        }
+    }
+
+    /**
+     * The theorems of the META check, one per node: exactly the violations the evaluation found (readMetaEval). A node
+     * with no finished list gets no theorem.
+     */
+    function metaTheoremModule(program, found) {
+        var ns = program.namespace;
+        var call = METAMODEL + 'violations _mm _infoTree.find _typeTree.find';
+        var lines = ['import Generated.MetaFacts', '', 'namespace ' + ns, '', 'set_option maxRecDepth 100000',
+            'set_option maxHeartbeats 0', ''];
+        var nodes = [];
+        program.meta.nodes.forEach(function (node) {
+            var list = found[node.id];
+            var term = nodeTerm({id: node.id}, program.meta.rootId);
+            if (!list) {
+                return;
+            }
+            var theorem = '_meta_' + (term === 'checkedModel' ? 'checked' : term);
+            nodes.push({id: node.id, theorem: theorem, line: lines.length + 1, violations: list});
+            lines.push('theorem ' + leanIdent(theorem) + ' :', '    ' + call + ' ' + idNumber(node.id) + ' =',
+                '      ' + listTerm(list) + ' := by decide +kernel', '#print axioms ' + leanIdent(theorem));
+        });
+        lines.push('', 'end ' + ns, '');
         return {source: lines.join('\n'), nodes: nodes};
     }
 
     /**
-     * The outcome of metaMeaningModule's run: `proved` when Lean derived every node's verdict from what the META
-     * means; `disagrees`, naming the nodes where the generated META rules and `nodeOk` differ (a generator error);
-     * `not checked` when there was nothing to check or Lean did not finish.
+     * The META verdicts, as theorem results (kind 'meta'), from the run of metaTheoremModule: per node, `proved` with
+     * no violation, `failed` with the violations (and the theorem that names them, `refutedBy`), `unknown` when only
+     * a regular expression was not read, or when Lean did not accept the theorem.
      */
-    function metaMeaningResults(program, module, log, finished) {
+    function metaResults(program, module, log, nodesById) {
         var failedLines = {};
-        var disagree;
-        if (!module) {
-            return {status: 'not checked', reason: program.metaMeaning ? 'no META verdict to start from' :
-                'META rules were not checked (Constraints only)', nodes: 0, broken: 0};
-        }
+        var pathOfKey = {};
+        Object.keys(guids).forEach(function (nodePath) {
+            pathOfKey[BigInt('0x' + guids[nodePath]).toString()] = nodePath;
+        });
         String(log || '').split('\n').forEach(function (line) {
             var match = /:(\d+):\d+: error/.exec(line);
             if (match) {
                 failedLines[Number(match[1])] = true;
             }
         });
-        disagree = module.nodes.filter(function (node) {
-            var said = axiomsOf(log, node.theorem);
-            return failedLines[node.line] || !said || said.length;
+        return module.nodes.map(function (entry) {
+            var node = program.meta.nodes.filter(function (item) { return item.id === entry.id; })[0];
+            var said = axiomsOf(log, entry.theorem);
+            var proved = !failedLines[entry.line] && !failedLines[entry.line + 1] && !failedLines[entry.line + 2] && said && !said.length;
+            var parts = entry.violations.map(violationParts);
+            var texts = parts.map(function (part) { return violationText(program, node, part, pathOfKey, nodesById); });
+            var real = parts.filter(function (part) { return part.kind !== 'regexpNotCovered'; });
+            var result = {name: entry.theorem, kind: 'meta', node: entry.id, violations: texts};
+            if (!proved) {
+                return Object.assign(result, {status: 'unknown', statement: 'Lean did not accept the META check of this element.'});
+            }
+            if (!parts.length) {
+                return Object.assign(result, {status: 'proved'});
+            }
+            return Object.assign(result, {status: real.length ? 'failed' : 'unknown', statement: texts.join(' '),
+                refutedBy: real.length ? entry.theorem : undefined, brokenBy: real.length ? [entry.id] : undefined});
         });
-        if (!finished && disagree.length) {
-            return {status: 'not checked', reason: 'Lean did not finish the check of what the META rules mean.',
-                nodes: module.nodes.length, broken: 0};
-        }
-        return {
-            status: disagree.length ? 'disagrees' : 'proved',
-            nodes: module.nodes.length,
-            broken: module.nodes.filter(function (node) { return node.verdict === 'broken'; }).length,
-            // The theorems, one per node, when every one was proved.
-            theorems: disagree.length ? [] : module.nodes.map(function (node) { return node.theorem; }),
-            disagree: disagree.slice(0, 20).map(function (node) {
-                return {id: node.id, verdict: node.verdict};
-            }),
-            reason: disagree.length ? 'At ' + disagree.length + ' node(s) the generated META rules and what the META ' +
-                'means (WebGMELean.Metamodel.nodeOk) give different verdicts: a generator error.' : ''
-        };
     }
 
     // `_raw` and `_rawMeta`: the nodes as WebGME reports them (model.json), keyed by path, with WebGME's names of
@@ -4384,8 +4539,6 @@
         var ordered;
         var descendantsUsed;
         var prelude = [];
-        // Per node, its META theorems, for the check of what they mean (metaMeaningModule).
-        var metaNodes = [];
         var supports = [];
         var reaches = [];
         var runs = false;
@@ -4542,11 +4695,8 @@
                 general = general.concat(generalTheorems(constraint, types, scopeType));
                 agreements.push(agreement(constraint, types, scopeType, binders));
             });
-            if (!options.constraintsOnly) {
-                metaTheorems(domainSource, nodes, rootId, metaNodes).forEach(function (line) {
-                    theorems.push(line);
-                });
-            }
+            // META verdicts come from the META check (emitMetaTables, lean/WebGMELean/Metamodel.lean), not from META
+            // rules in the generated Lean.
         } catch (err) {
             return fail(err.message || String(err));
         }
@@ -4617,11 +4767,7 @@
             } : null,
             // What the META rules mean: the raw model, the META as data, and per node its META theorems. Null with
             // constraintsOnly, which states no META rule.
-            metaMeaning: !options.constraintsOnly && metaNodes.length ? {
-                raw: emitRaw(nodes, types),
-                decls: emitMetaDecls(types, nodes),
-                nodes: metaNodes
-            } : null,
+            meta: !options.constraintsOnly && options.meta ? Object.assign(emitMetaTables(options.meta, nodes), {rootId: rootId}) : null,
             agreeModule: agreements.some(function (item) { return item.covered; }) ? 'import WebGMELean.RulesAgree\nimport WebGMELean.Parse\n' +
                 'import ' + constraintsImport + '\n\nnamespace ' + namespace + '\n\n' + AGREE_PRELUDE.join('\n') + '\n' +
                 textHeader(text, ruleRuns).join('\n') + '\n' +
@@ -5506,8 +5652,10 @@
         agreeResults: agreeResults,
         meaningModule: meaningModule,
         meaningResults: meaningResults,
-        metaMeaningModule: metaMeaningModule,
-        metaMeaningResults: metaMeaningResults,
+        metaModules: metaModules,
+        readMetaEval: readMetaEval,
+        metaTheoremModule: metaTheoremModule,
+        metaResults: metaResults,
         theoremResults: theoremResults,
         verdictModule: verdictModule,
         noteProofs: noteProofs,

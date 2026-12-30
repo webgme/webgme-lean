@@ -169,12 +169,22 @@ define([
                 });
             });
         });
+        var typeOf = {};
+        var names = {};
         return Promise.all(Object.keys(targets).filter(function (target) {
             return !byPath[target];
         }).map(function (target) {
             return core.loadByPath(rootNode, target);
         })).then(function (loaded) {
             loaded.forEach(add);
+            // The concept of each node outside the checked part that it leads to, for the META check.
+            loaded.forEach(function (node) {
+                var metaType = node && core.getMetaType(node);
+                if (node) {
+                    typeOf[core.getPath(node)] = metaType ? core.getPath(metaType) : null;
+                    names[core.getPath(node)] = core.getAttribute(node, 'name') || '';
+                }
+            });
             var entries = [];
             var guids = {};
             while (queue.length) {
@@ -193,7 +203,7 @@ define([
                     kind: !parent ? 'root' : nodePath === fcoPath ? 'fco' : core.isLibraryRoot(node) ? 'libraryRoot' : 'node'
                 });
             }
-            return {entries: entries, guids: guids};
+            return {entries: entries, guids: guids, typeOf: typeOf, names: names};
         });
     }
 
@@ -486,24 +496,34 @@ define([
     }
 
     /**
-     * What the META rules mean: per node, the verdict of its generated META rules, derived from
-     * WebGMELean.Metamodel.nodeOk on the model as WebGME reports it (leanCheck.metaMeaningModule). It needs no
-     * generated module, only the theorem results; like the other checks after the verdicts, it has a time limit of
-     * its own and the verdicts stand whatever comes of it.
+     * The META check (lean/WebGMELean/Metamodel.lean): the tables as a module of their own, an evaluation that finds
+     * each node's violations, then one theorem per node that states exactly those, checked by the kernel. The
+     * results are theorem results of kind 'meta' (leanCheck.metaResults).
      */
-    function runMetaMeaning(program, results, leanDir) {
-        var module = leanCheck.metaMeaningModule(program, results);
-        var modulePath = path.join(leanDir, 'Generated', 'MetaMeaning.lean');
-        if (!module) {
-            return Promise.resolve({results: leanCheck.metaMeaningResults(program, null, '', true), source: ''});
+    function runMetaCheck(program, leanDir, nodesById) {
+        var generated = path.join(leanDir, 'Generated');
+        var modules;
+        var theorems;
+        if (!program.meta) {
+            return Promise.resolve(null);
         }
-        writeIfChanged(modulePath, module.source);
-        return runCommand(buildFor(module.source), leanDir).then(function () {
-            return runCommand(['lake', 'env', 'lean', '-DmaxErrors=0', modulePath], leanDir, 300000);
-        }).then(function (lean) {
-            var log = (lean.stderr || '') + '\n' + (lean.stdout || '');
-            return {results: leanCheck.metaMeaningResults(program, module, log, lean.code === 0 || lean.code === 1),
-                source: module.source, log: log};
+        modules = leanCheck.metaModules(program);
+        writeIfChanged(path.join(generated, 'MetaFacts.lean'), modules.facts);
+        writeIfChanged(path.join(generated, 'MetaEval.lean'), modules.eval);
+        return runCommand(['lake', 'build', 'WebGMELean.Metamodel', 'Generated.MetaFacts'], leanDir, 900000).then(function (built) {
+            if (built.code !== 0) {
+                return {results: [], error: 'The META tables did not build: ' + leanLines(built.stdout + '\n' + built.stderr).slice(-3).join(' '),
+                    facts: modules.facts, source: '', log: built.stdout + built.stderr};
+            }
+            return runCommand(['lake', 'env', 'lean', path.join(generated, 'MetaEval.lean')], leanDir, 600000).then(function (evaluated) {
+                theorems = leanCheck.metaTheoremModule(program, leanCheck.readMetaEval(program, evaluated.stdout));
+                writeIfChanged(path.join(generated, 'Meta.lean'), theorems.source);
+                return runCommand(['lake', 'env', 'lean', '-DmaxErrors=0', path.join(generated, 'Meta.lean')], leanDir, 900000);
+            }).then(function (lean) {
+                var log = (lean.stderr || '') + '\n' + (lean.stdout || '');
+                return {results: leanCheck.metaResults(program, theorems, log, nodesById), facts: modules.facts,
+                    source: theorems.source, log: log, error: ''};
+            });
         });
     }
 
@@ -869,6 +889,7 @@ define([
         self.core.loadSubTree(self.activeNode, function (err, subtree) {
             var metaIds = {};
             var described = [];
+            var metaFacts = {};
             var modelType;
             var language;
             var dsl;
@@ -908,6 +929,7 @@ define([
                     return !metaIds[id];
                 });
                 described.push(record);
+                metaFacts[record.id] = metaLanguage.nodeMetaFacts(self.core, node);
             });
             rootPath = self.core.getPath(self.activeNode);
             rootRecord = null;
@@ -968,7 +990,10 @@ define([
                         text: text,
                         theories: libraryTheories(theories.forText(text, self.projectKind), joined),
                         constraintsOnly: !!config.constraintsOnly,
-                        types: indexTypes(dsl.typeDefinitions)
+                        types: indexTypes(dsl.typeDefinitions),
+                        // The META as WebGME's META check reads it (lean/WebGMELean/Metamodel.lean).
+                        meta: {concepts: metaLanguage.readMetaRules(self.core, self.rootNode), facts: metaFacts,
+                            typeOf: structure.typeOf, names: structure.names}
                     };
                     // Copies of what was read from the project, kept from the generator, to compare its files with.
                     var held = Object.assign({}, buildOptions, {text: text, nodes: JSON.parse(JSON.stringify(described)),
@@ -986,8 +1011,13 @@ define([
                 }
                 var meaningSource = '';
                 var meaningLog = '';
-                var metaMeaningSource = '';
-                var metaMeaningLog = '';
+                var metaFactsSource = '';
+                var metaSource = '';
+                var metaLog = '';
+                var nodesById = {};
+                described.forEach(function (record) {
+                    nodesById[record.id] = record;
+                });
                 function runFiles(verdict) {
                     var files = {
                         'constraints.txt': text,
@@ -1009,9 +1039,10 @@ define([
                         files['Meaning.lean'] = meaningSource;
                         files['meaning.log'] = meaningLog;
                     }
-                    if (metaMeaningSource) {
-                        files['MetaMeaning.lean'] = metaMeaningSource;
-                        files['metaMeaning.log'] = metaMeaningLog;
+                    if (metaSource) {
+                        files['MetaFacts.lean'] = metaFactsSource;
+                        files['Meta.lean'] = metaSource;
+                        files['meta.log'] = metaLog;
                     }
                     if (structureProgram) {
                         // The table and its claims, and the library file that proves the procedures right.
@@ -1075,7 +1106,7 @@ define([
                                 Domain: program && program.domainModule, Constraints: program && program.constraintsModule,
                                 Structure: structureProgram && structureProgram.source, Check: program && program.modelModule,
                                 Verdict: verdict && verdict.source, General: program && program.generalModule,
-                                Agree: program && program.agreeModule, Meaning: meaningSource, MetaMeaning: metaMeaningSource
+                                Agree: program && program.agreeModule, Meaning: meaningSource, MetaFacts: metaFactsSource, Meta: metaSource
                             }
                         }));
                     }
@@ -1173,9 +1204,6 @@ define([
                         translation: lean.translation || [],
                         // Per rule: is its verdict derived from what the rule means, in the model as WebGME reports it?
                         meaning: lean.meaning || [],
-                        // Per node, is the verdict of its META rules derived from what the META means
-                        // (lean/WebGMELean/Metamodel.lean)? Null when not run.
-                        metaMeaning: lean.metaMeaning || null,
                         // The model read a second time from WebGME's export, without its core, and found the same; null when
                         // not asked for (option compareReading).
                         reading: reading,
@@ -1185,7 +1213,8 @@ define([
                         // The time of the Lean run that checked it, also when its answer was kept from an earlier run.
                         structureSeconds: structureRun.seconds,
                         meaningSeconds: lean.meaningAt ? (lean.meaningAt - lean.provedAt) / 1000 : 0,
-                        metaMeaningSeconds: lean.metaMeaningAt ? (lean.metaMeaningAt - lean.meaningAt) / 1000 : 0,
+                        // The META check (lean/WebGMELean/Metamodel.lean); its verdicts are among the theorems, kind 'meta'.
+                        metaSeconds: lean.metaAt ? (lean.metaAt - lean.meaningAt) / 1000 : 0,
                         startedAt: startedAt.toISOString(),
                         seconds: (lean.checkedAt - startedAt.getTime()) / 1000,
                         // Broken rules only: how long the proofs that they are broken took, and what is missing.
@@ -1269,12 +1298,24 @@ define([
                                 meaningSource = meaning.source;
                                 meaningLog = meaning.log || '';
                                 Object.assign(lean, {meaning: meaning.results, meaningAt: Date.now()});
-                                return lean.modelChecked ? runMetaMeaning(program, lean.results, leanDir) : null;
-                            }).then(function (metaMeaning) {
-                                metaMeaningSource = metaMeaning ? metaMeaning.source : '';
-                                metaMeaningLog = metaMeaning && metaMeaning.log || '';
-                                return Object.assign(lean, {metaMeaning: metaMeaning ? metaMeaning.results : null,
-                                    metaMeaningAt: Date.now()});
+                                return lean.modelChecked ? runMetaCheck(program, leanDir, nodesById) : null;
+                            }).then(function (meta) {
+                                metaFactsSource = meta ? meta.facts : '';
+                                metaSource = meta ? meta.source : '';
+                                metaLog = meta && meta.log || '';
+                                // The META verdicts join the rule verdicts: a broken META rule fails the check.
+                                if (meta) {
+                                    lean.results.theorems = lean.results.theorems.concat(meta.results);
+                                    if (meta.error) {
+                                        lean.results.error = lean.results.error || meta.error;
+                                        lean.results.status = 'error';
+                                    } else if (lean.results.status === 'passed' && meta.results.some(function (item) {
+                                        return item.status !== 'proved';
+                                    })) {
+                                        lean.results.status = 'failed';
+                                    }
+                                }
+                                return Object.assign(lean, {meta: meta, metaAt: Date.now()});
                             });
                         });
                     });
@@ -1317,7 +1358,7 @@ define([
                             return;
                         }
                         // Only what Lean found. The words of the language model are in the results, marked as such.
-                        if (lean.code === 0) {
+                        if (lean.code === 0 && lean.results.status === 'passed') {
                             self.createMessage(self.activeNode, resultText(diagnosis), 'info');
                         } else {
                             (diagnosis.failures || []).forEach(function (failure) {
@@ -1331,10 +1372,13 @@ define([
                                     'generator error. The result for this model stands.',
                             item.status === 'proved' ? 'info' : 'warning');
                         });
-                        if (lean.metaMeaning && lean.metaMeaning.status === 'disagrees') {
-                            self.createMessage(self.activeNode, lean.metaMeaning.reason + ' The result for this model stands.',
-                                'warning');
-                        }
+                        (lean.results.theorems || []).filter(function (theorem) {
+                            return theorem.kind === 'meta' && theorem.status !== 'proved';
+                        }).forEach(function (theorem) {
+                            self.createMessage(self.activeNode, (nodesById[theorem.node] && nodesById[theorem.node].name ||
+                                theorem.node) + ' [' + theorem.node + ']: ' + theorem.statement,
+                                theorem.status === 'failed' ? 'error' : 'warning');
+                        });
                         self.logger.info('Lean exited ' + lean.code + ' (' +
                             (lean.domainRebuilt ? 'domain rebuilt' : lean.constraintsRebuilt
                                 ? 'domain reused, constraints rebuilt' : 'domain and constraints reused') + ')');

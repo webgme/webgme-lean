@@ -247,10 +247,11 @@ describe('naming (docs/naming.md)', function () {
     });
 });
 
+// META rules are checked by the META check, which names concepts as WebGME does (test/plugins/CheckWithLean/meta.spec.js).
 describe('naming in Lean diagnostics', function () {
     this.timeout(120000);
 
-    it('names a failed META rule by its WebGME names', function () {
+    it('leaves META rules out of the model module, so a missing child does not fail it', function () {
         if (!fs.existsSync(path.join(__dirname, '../../lean/lean-toolchain'))) {
             this.skip();
         }
@@ -264,13 +265,8 @@ describe('naming in Lean diagnostics', function () {
                 ok: result.code === 0,
                 log: result.output
             });
-            var meta = report.failures.filter(function (failure) {
-                return failure.kind === 'meta';
-            });
-            assert.notStrictEqual(result.code, 0);
-            assert.deepStrictEqual(meta.map(function (failure) { return failure.name; }),
-                ['_Assurance Case_Hazard_child_cardinality']);
-            assert.match(meta[0].detail, /required number of Hazard children/);
+            assert.strictEqual(result.code, 0, result.output);
+            assert.deepStrictEqual(report.failures.filter(function (failure) { return failure.kind === 'meta'; }), []);
             assert.deepStrictEqual(report.proved.sort(), ['ContextsHaveStatus', 'OneCampaignOfEachKind']);
         });
     });

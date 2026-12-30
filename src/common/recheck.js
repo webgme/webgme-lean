@@ -17,7 +17,7 @@
 
 const FOLDER = 'recheck';
 // The generated modules, in the order the plugin runs them. Domain and Constraints hold no claims of their own.
-const MODULES = ['Domain', 'Constraints', 'Structure', 'Check', 'Verdict', 'General', 'Agree', 'Meaning', 'MetaMeaning'];
+const MODULES = ['Domain', 'Constraints', 'Structure', 'Check', 'Verdict', 'General', 'Agree', 'Meaning', 'MetaFacts', 'Meta'];
 const LIBRARY_FILES = ['lakefile.lean', 'lean-toolchain', 'lake-manifest.json', 'WebGMELean.lean'];
 
 /**
@@ -38,6 +38,8 @@ function claims(evidence) {
     (evidence.theorems || []).forEach(item => {
         if (item.status === 'proved') {
             add(item.name, item.kind + ' holds');
+        } else if (item.kind === 'meta' && item.status === 'failed') {
+            add(item.refutedBy, 'META: exactly these violations at ' + item.node);
         } else if (item.kind === 'constraint' && item.status === 'failed') {
             add(item.refutedBy, item.name.replace(/_holds$/, '') + ' is broken');
             (item.locatedBy || []).forEach(name => add(name, item.name.replace(/_holds$/, '') + ' is broken exactly there'));
@@ -51,9 +53,6 @@ function claims(evidence) {
         .forEach(item => add(item.name, item.constraint + ', for every model: ' + item.meaning));
     (evidence.meaning || []).filter(item => item.status === 'proved')
         .forEach(item => add(item.theorem, item.constraint + ': verdict from the rule text and its meaning'));
-    const meta = evidence.metaMeaning || {};
-    (meta.status === 'proved' ? meta.theorems || [] : [])
-        .forEach(name => add(name, 'META rules: the verdict at this node from what the META means'));
     return out;
 }
 

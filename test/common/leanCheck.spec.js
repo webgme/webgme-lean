@@ -182,8 +182,9 @@ describe('leanCheck', function () {
         assert.ok(program.source.indexOf('_parent := some ⟨' + leanGuid('/box') + '⟩') !== -1);
         assert.ok(program.source.indexOf('_containment := [⟨' + leanGuid('/item0') + '⟩]') !== -1);
         assert.ok(program.source.indexOf('theorem ExactlyOne_holds') !== -1);
-        assert.ok(program.source.indexOf('theorem _Box_Item_child_cardinality_holds') !== -1);
-        assert.ok(program.source.indexOf('theorem _Box_child_type_holds') !== -1);
+        // META verdicts come from the META check (Generated/Meta.lean), not from theorems in the model module.
+        assert.ok(program.source.indexOf('theorem _Box_Item_child_cardinality_holds') === -1);
+        assert.strictEqual(program.meta, null);
         assert.ok(program.source.trim().endsWith('end Demo'));
         assert.ok(program.domainModule.indexOf('def ExactlyOne') === -1);
         assert.ok(program.domainModule.indexOf('theorem ExactlyOne_holds') === -1);
