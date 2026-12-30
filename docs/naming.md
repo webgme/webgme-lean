@@ -59,8 +59,7 @@ is quoted once, so the combination is still one component:
 | `_Type` constructor | `c` + key | `cHazard`, `«cALC_EP_Meta.SEAM.Context»` |
 | Parent projection (Lean's own) | `to` + base key | `«toALC_EP_Meta.FCO»` |
 | Choice of pointer or set targets | `_` + keys + `Ref` | `«_AssumptionInContextRefALC_EP_Meta.SEAM.ContextJustificationRef»` |
-| META rule | `_` + key + `_` + … + rule | `«_Assurance Case_Hazard_child_cardinality»` |
-| Rule theorem for an instance | rule + `_` + instance + `_holds` | `«_Assurance Case_child_type_n_a_holds»` |
+| META check of an element | `_meta_` + instance | `_meta_n_a` |
 | Contained-children reader | `as` + key | `«asALC_EP_Meta.Context»` |
 | Constraint theorem | constraint name + `_holds` | `ContextsHaveStatus_holds` |
 

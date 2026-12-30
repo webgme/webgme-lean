@@ -89,27 +89,11 @@ A set is a `List` of its member type.
 
 Containment is one list of child ids on `FCO`. Every concept inherits that field through `extends`, so a long chain still has a single list. `_parent : Option _NodeId` is the id of this node's parent. An instance lists the child ids WebGME created for it. Those are new ids, not the ids stored on the concept definition.
 
-`allowed` says which child types a concept may hold. The nearest declaration of a child type wins, walking the concept, then its bases, then its mixins. `isA` answers whether a node's created-as concept is that concept, a base, or a mixin. It looks the parent up in `ancestors`, which has one arm per concept listing that concept, its bases and its mixins; a match over every (concept, ancestor) pair does not compile for metamodels with hundreds of concepts. A mixin does not add an `extends` parent. `Coe` still follows the base only.
+`isA` answers whether a node's created-as concept is that concept, a base, or a mixin. It looks the parent up in `ancestors`, which has one arm per concept listing that concept, its bases and its mixins; a match over every (concept, ancestor) pair does not compile for metamodels with hundreds of concepts. A mixin does not add an `extends` parent. `Coe` still follows the base only.
 
-Each meta rule is one definition. The name says which concept and which rule. A short comment states the bound.
+What the META allows (children, targets, bounds, attribute values) is not generated per language: `lean/WebGMELean/Metamodel.lean` says it once for every language, and the plugin gives it the META and the model as data (see "What the META rules mean").
 
-```lean
--- Every child of StateChart has a type StateChart may contain.
-def _StateChart_child_type (m : StateChart) (resolve : _NodeId → Option _Type) : Bool :=
-  childrenAllowed m.toFCO resolve
-
--- StateChart contains 1..2 Element.
-def _StateChart_Element_child_cardinality (m : StateChart) (resolve : _NodeId → Option _Type) : Bool :=
-  (let n := countOfType m._containment .cElement resolve; n ≥ 1 && n ≤ 2)
-
--- StateChart contains 1..10 children.
-def _StateChart_child_cardinality (m : StateChart) : Bool :=
-  (let n := m._containment.length; n ≥ 1 && n ≤ 10)
-```
-
-The last of those is the global containment bound: how many children the node may have, of any allowed type. A set has the same pair. `_Element_refs_member_cardinality` checks the length of `refs`. `_Element_refs_Element_member_cardinality` checks how many of those members are `Element`. An unset side (`-1` in WebGME) is left out of the definition, and a rule with neither side is not generated.
-
-The model section defines `resolve` and proves every rule whose argument is that node's concept. `resolve` and the other lookups by id or number are balanced search trees, written as data (`_Tree`). As nested `if`s they would be copied whole by the kernel at each lookup, and memory then grows with the square of the model: a car's safety argument of 9,497 nodes passed 57 GB without an answer, and now takes 6 GB. What a lookup by id finds is compared with the node's own id, so a wrong tree can only miss a node, and a miss makes a proof fail rather than pass. `_Contained` is also built there, so a user constraint can still read the children as values. `e.parent` is `parentOf e.toFCO`.
+The model section defines `resolve`. It and the other lookups by id or number are balanced search trees, written as data (`_Tree`). As nested `if`s they would be copied whole by the kernel at each lookup, and memory then grows with the square of the model: a car's safety argument of 9,497 nodes passed 57 GB without an answer, and now takes 6 GB. What a lookup by id finds is compared with the node's own id, so a wrong tree can only miss a node, and a miss makes a proof fail rather than pass. `_Contained` is also built there, so a user constraint can still read the children as values. `e.parent` is `parentOf e.toFCO`.
 
 ## Constraints
 
@@ -429,7 +413,7 @@ The plugin writes `Generated/MetaFacts.lean` (the tables), finds each node's vio
 (`Generated/MetaEval.lean`, not a proof), and then states exactly those in `Generated/Meta.lean`, one theorem per node:
 `_meta_<node> : violations … <node> = [...] := by decide +kernel`. These are the META verdicts: kind `meta` among the
 theorems of `evidence.json`, `proved` (no violation) or `failed` with the violations named, and claims of the recheck
-folder. The META rules in the generated `Domain.lean` are no longer used for verdicts.
+folder. The generator writes no META rules.
 
 `test/plugins/CheckWithLean/meta.spec.js` builds a project with every kind of rule and a model that breaks each, and
 compares with WebGME's check element by element; nfm2027-bluerov's `check-seeds` does the same on every example. Both

@@ -1851,43 +1851,6 @@
         return ordered;
     }
 
-    // `collect`, when given, gets per node the names of its META theorems, for the check of what they mean.
-    function metaTheorems(domainSource, nodes, rootId, collect) {
-        var lines = [];
-        var rules = [];
-        var re = new RegExp('^def (' + LEAN_NAME + ') \\([A-Za-z0-9_]+ : (' + LEAN_NAME + ')\\)(.*)$', 'gm');
-        var match;
-        while ((match = re.exec(domainSource))) {
-            if (unquote(match[1]).charAt(0) !== '_') {
-                continue;
-            }
-            rules.push({
-                name: unquote(match[1]),
-                typeName: match[2],
-                needsResolve: match[3].indexOf('resolve') !== -1
-            });
-        }
-        nodes.forEach(function (node) {
-            var term = nodeTerm(node, rootId);
-            var typeName = leanIdent(node.metaType);
-            var names = [];
-            if (collect) {
-                collect.push({id: node.id, term: term, theorems: names});
-            }
-            rules.forEach(function (rule) {
-                var theorem;
-                var args;
-                if (rule.typeName !== typeName) {
-                    return;
-                }
-                theorem = leanIdent(rule.name + (term === 'checkedModel' ? '_holds' : '_' + term + '_holds'));
-                args = rule.needsResolve ? term + ' resolve' : term;
-                names.push(theorem);
-                lines.push('theorem ' + theorem + ' : ' + leanIdent(rule.name) + ' ' + args + ' = true := by decide');
-            });
-        });
-        return lines;
-    }
 
     // The order of the numbers: GUIDs have 32 hex digits, so text order is number order.
     function idCompare(a, b) {
@@ -4029,6 +3992,23 @@
         };
     }
 
+    /**
+     * A language's META as Lean tables, with no model (for checking languages): the module, and the theorem that
+     * every concept's bases and mixins can be followed to the end (so `violations` never reports `tooDeep`).
+     *
+     * @param {object} concepts - metaLanguage.readMetaRules
+     * @param {string} namespace
+     */
+    function metaLanguageModule(concepts, namespace) {
+        var tables = emitMetaTables({concepts: concepts, facts: {}, typeOf: {}}, []);
+        var count = Object.keys(concepts).length;
+        return ['import WebGMELean.Metamodel', '', 'namespace ' + namespace, '', 'set_option maxRecDepth 100000', ''].concat(
+            TREE_PRELUDE, [tables.source,
+                'theorem _concepts_resolve : (List.range ' + count + ').all (fun c => (' + METAMODEL +
+                    'walk _mm.decl _mm.fuel [c] []).isSome) = true := by decide +kernel',
+                '#print axioms _concepts_resolve', '', 'end ' + namespace, '']).join('\n');
+    }
+
     var META_LINE = 'WEBGME_META';
 
     /**
@@ -5653,6 +5633,7 @@
         meaningModule: meaningModule,
         meaningResults: meaningResults,
         metaModules: metaModules,
+        metaLanguageModule: metaLanguageModule,
         readMetaEval: readMetaEval,
         metaTheoremModule: metaTheoremModule,
         metaResults: metaResults,

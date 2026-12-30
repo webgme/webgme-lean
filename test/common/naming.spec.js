@@ -207,7 +207,7 @@ describe('naming (docs/naming.md)', function () {
         assert.match(source, /structure «L\.Context» extends «L\.FCO» where\n {2}«Status Summary» : String/);
         assert.match(source, /coe := «L\.Context»\.«toL\.FCO»/);
         assert.match(source, /\| «cL\.Campaign#480cd197»/);
-        assert.match(source, /def «_Assurance Case_Hazard_child_cardinality»/);
+        assert.match(source, /\| \.«cAssurance Case» => \[/);
         assert.match(source, /«in context» : Option «L\.Context»/);
     });
 

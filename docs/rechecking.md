@@ -66,7 +66,7 @@ They come from `evidence.json`:
 | The project is in shape (GUIDs, containers, bases) | `Structure_GuidsUnique` and the others |
 | The generated Lean holds the model as read | `_kids_faithful_N`, `_ptr_faithful_N` and the other self-checks |
 | A rule holds / is broken | `X_holds` / `X_broken`; for a broken one also `X_broken_at`, the exact elements |
-| A metamodel rule holds | `_<Concept>_child_type_..._holds` and the like |
+| An element meets the META, or breaks it exactly so | `_meta_<element>` (`Generated/Meta.lean`) |
 | The Lean says what the rule says | `X_agrees`, and `X_parsed` for the rule read from its text |
 | What the rule means, for every model | `X_means`, `X_withdrawn` |
 | The verdict, again, from the rule text and its meaning | `X_holds_from_text` / `X_broken_from_text` |

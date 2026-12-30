@@ -394,230 +394,6 @@ export function generateLeanTypes(dsl: DomainDSL): string {
     }
   };
 
-  const byName = new Map<string, LeanConcept>();
-  for (const concept of [fco, ...concepts]) {
-    byName.set(concept.name, concept);
-  }
-  const related = (concept: LeanConcept, mixins: boolean): LeanConcept[] => {
-    const found: LeanConcept[] = [];
-    const queue: LeanConcept[] = [concept];
-    const guard = new Set<string>();
-    while (queue.length > 0) {
-      const current = queue.shift() as LeanConcept;
-      if (guard.has(current.name)) {
-        continue;
-      }
-      guard.add(current.name);
-      found.push(current);
-      if (current.base) {
-        const base = byName.get(current.base);
-        if (base) {
-          queue.push(base);
-        }
-      }
-      if (mixins) {
-        for (const mixinName of current.mixins) {
-          const mixin = byName.get(mixinName);
-          if (mixin) {
-            queue.push(mixin);
-          }
-        }
-      }
-    }
-    return found;
-  };
-  const effectiveContainments = (concept: LeanConcept): ContainmentDef[] => {
-    const seen = new Set<string>();
-    const rules: ContainmentDef[] = [];
-    for (const current of related(concept, true)) {
-      for (const rule of current.containments) {
-        if (!rule.childType || seen.has(rule.childType)) {
-          continue;
-        }
-        seen.add(rule.childType);
-        rules.push(rule);
-      }
-    }
-    return rules;
-  };
-  const typeClosure = (name: string): string[] => {
-    const start = byName.get(name);
-    return start ? related(start, true).map(concept => concept.name) : [name];
-  };
-  const effectivePointers = (concept: LeanConcept): LeanField[] => {
-    const seen = new Set<string>();
-    const pointers: LeanField[] = [];
-    for (const current of related(concept, false)) {
-      for (const pointer of current.pointers) {
-        if (seen.has(pointer.name)) {
-          continue;
-        }
-        seen.add(pointer.name);
-        pointers.push(pointer);
-      }
-    }
-    return pointers;
-  };
-  const effectiveSets = (concept: LeanConcept): LeanField[] => {
-    const seen = new Set<string>();
-    const sets: LeanField[] = [];
-    for (const current of related(concept, false)) {
-      for (const set of current.sets) {
-        if (seen.has(set.name)) {
-          continue;
-        }
-        seen.add(set.name);
-        sets.push(set);
-      }
-    }
-    return sets;
-  };
-  const childBounds = (concept: LeanConcept): { min: number | null; max: number | null } => {
-    let min: number | null = null;
-    let max: number | null = null;
-    for (const current of related(concept, true)) {
-      if (min === null && current.childMin != null) {
-        min = current.childMin;
-      }
-      if (max === null && current.childMax != null) {
-        max = current.childMax;
-      }
-    }
-    return { min, max };
-  };
-
-  const span = (min: number | null, max: number | null): string => {
-    const low = min != null && min > 0 ? String(min) : '*';
-    const high = max != null ? String(max) : '*';
-    return `${low}..${high}`;
-  };
-  const comparison = (countExpr: string, min: number | null, max: number | null): string | null => {
-    const low = min != null && min > 0;
-    const high = max != null;
-    if (low && high) {
-      return `(let n := ${countExpr}; n ≥ ${min} && n ≤ ${max})`;
-    }
-    if (low) {
-      return `${countExpr} ≥ ${min}`;
-    }
-    if (high) {
-      return `${countExpr} ≤ ${max}`;
-    }
-    return null;
-  };
-  const emitRule = (name: string, owner: string, needsResolve: boolean, comment: string, body: string) => {
-    const resolveArg = needsResolve
-      ? ` (resolve : ${techType('NodeId')} → Option ${techType('Type')})`
-      : '';
-    lines.push(`-- ${comment}`);
-    lines.push(`def ${name} (m : ${owner})${resolveArg} : Bool :=`);
-    lines.push(`  ${body}`);
-    lines.push('');
-  };
-  const memberCount = (set: LeanField, memberType: string): { expr: string; needsResolve: boolean } => {
-    const element = set.type.replace(/^List /, '');
-    const want = `.${ctorIdent(memberType)}`;
-    if (element === techType('NodeId')) {
-      return {
-        expr: `countOfType m.${set.name} ${want} resolve`,
-        needsResolve: true
-      };
-    }
-    if (refSums.has(element)) {
-      return {
-        expr: `countWhere m.${set.name} ${element}.typeOf ${want}`,
-        needsResolve: false
-      };
-    }
-    return {
-      expr: `countWhere m.${set.name} (fun item => item._type) ${want}`,
-      needsResolve: false
-    };
-  };
-
-  const emitBounds = (concept: LeanConcept) => {
-    const owner = leanIdent(concept.name);
-    const fcoView = owner === 'FCO' ? 'm' : 'm.toFCO';
-    emitRule(
-      derivedIdent('_', concept.name, '_child_type'),
-      owner,
-      true,
-      `Every child of ${owner} has a type ${owner} may contain.`,
-      `childrenAllowed ${fcoView} resolve`
-    );
-    for (const child of effectiveContainments(concept)) {
-      const childName = leanIdent(child.childType);
-      const body = comparison(
-        `countOfType m._containment .${ctorIdent(child.childType)} resolve`,
-        child.min,
-        child.max
-      );
-      if (!body) {
-        continue;
-      }
-      emitRule(
-        derivedIdent('_', concept.name, '_', child.childType, '_child_cardinality'),
-        owner,
-        true,
-        `${owner} contains ${span(child.min, child.max)} ${childName}.`,
-        body
-      );
-    }
-    const totals = childBounds(concept);
-    const totalBody = comparison('m._containment.length', totals.min, totals.max);
-    if (totalBody) {
-      emitRule(
-        derivedIdent('_', concept.name, '_child_cardinality'),
-        owner,
-        false,
-        `${owner} contains ${span(totals.min, totals.max)} children.`,
-        totalBody
-      );
-    }
-    // The target of a pointer has a type the META allows. A target outside the checked model is not known, and passes.
-    for (const pointer of effectivePointers(concept)) {
-      if (!pointer.targets || pointer.targets.length === 0) {
-        continue;
-      }
-      const kinds = pointer.targets.map(target => `isA t .${ctorIdent(target)}`).join(' || ');
-      emitRule(
-        derivedIdent('_', concept.name, '_', pointer.raw, '_target'),
-        owner,
-        true,
-        `${pointer.name} of ${owner} points to a type the META allows.`,
-        `(m._pointers.filter fun p => p.1 == ${JSON.stringify(pointer.raw)}).all fun p => ` +
-          `match resolve p.2 with | some t => ${kinds} | none => true`
-      );
-    }
-    for (const set of effectiveSets(concept)) {
-      const total = comparison(`(m.${set.name}).length`, set.min ?? null, set.max ?? null);
-      if (total) {
-        emitRule(
-          derivedIdent('_', concept.name, '_', set.raw, '_member_cardinality'),
-          owner,
-          false,
-          `${set.name} of ${owner} has ${span(set.min ?? null, set.max ?? null)} members.`,
-          total
-        );
-      }
-      for (const member of set.members || []) {
-        const counted = memberCount(set, member.memberType);
-        const body = comparison(counted.expr, member.min, member.max);
-        if (!body) {
-          continue;
-        }
-        const memberName = leanIdent(member.memberType);
-        emitRule(
-          derivedIdent('_', concept.name, '_', set.raw, '_', member.memberType, '_member_cardinality'),
-          owner,
-          counted.needsResolve,
-          `${set.name} of ${owner} has ${span(member.min, member.max)} ${memberName} members.`,
-          body
-        );
-      }
-    }
-  };
-
   const emitConcept = (concept: LeanConcept) => {
     const typeName = leanIdent(concept.name);
     lines.push(`-- ${typeName} definitions`);
@@ -625,7 +401,36 @@ export function generateLeanTypes(dsl: DomainDSL): string {
     emitted.add(typeName);
   };
 
-  const emitMetaRules = () => {
+  const byName = new Map<string, LeanConcept>();
+  for (const concept of [fco, ...concepts]) {
+    byName.set(concept.name, concept);
+  }
+  // The concepts `name` is: itself, then breadth first its bases and mixins.
+  const typeClosure = (name: string): string[] => {
+    const start = byName.get(name);
+    if (!start) {
+      return [name];
+    }
+    const found: string[] = [];
+    const queue: LeanConcept[] = [start];
+    while (queue.length > 0) {
+      const current = queue.shift() as LeanConcept;
+      if (found.includes(current.name)) {
+        continue;
+      }
+      found.push(current.name);
+      for (const next of [current.base, ...current.mixins]) {
+        const concept = next ? byName.get(next) : undefined;
+        if (concept) {
+          queue.push(concept);
+        }
+      }
+    }
+    return found;
+  };
+  // Which concepts each concept is (bases and mixins), for user rules and the generator's self-checks. The META
+  // rules themselves are not generated: lean/WebGMELean/Metamodel.lean says what the META requires of a node.
+  const emitTypeHelpers = () => {
     const allConcepts = [fco, ...concepts];
     // One arm per concept: its type, bases and mixins. A two-argument match over every
     // (concept, ancestor) pair does not compile for metamodels with hundreds of concepts.
@@ -638,44 +443,9 @@ export function generateLeanTypes(dsl: DomainDSL): string {
     lines.push('def isA (child parent : _Type) : Bool :=');
     lines.push('  (ancestors child).contains parent');
     lines.push('');
-    lines.push('def allowed (parent child : _Type) : Bool :=');
-    lines.push('  match parent with');
-    let holdsNothing = false;
-    for (const concept of allConcepts) {
-      const rules = effectiveContainments(concept);
-      if (rules.length === 0) {
-        holdsNothing = true;
-        continue;
-      }
-      const checks = rules.map(rule => `isA child .${ctorIdent(rule.childType)}`);
-      lines.push(`  | .${ctorIdent(concept.name)} => ${checks.join(' || ')}`);
-    }
-    // Lean refuses a last case that no concept is left for.
-    if (holdsNothing) {
-      lines.push('  | _ => false');
-    }
-    lines.push('');
-    lines.push('def countOfType (ids : List _NodeId) (want : _Type) (resolve : _NodeId → Option _Type) : Nat :=');
-    lines.push('  ids.foldl (fun acc id =>');
-    lines.push('    match resolve id with');
-    lines.push('    | some t => if isA t want then acc + 1 else acc');
-    lines.push('    | none => acc) 0');
-    lines.push('');
-    lines.push('def countWhere {α : Type} (items : List α) (typeOf : α → _Type) (want : _Type) : Nat :=');
-    lines.push('  items.foldl (fun acc item => if isA (typeOf item) want then acc + 1 else acc) 0');
-    lines.push('');
-    lines.push('def childrenAllowed (n : FCO) (resolve : _NodeId → Option _Type) : Bool :=');
-    lines.push('  n._containment.all fun id =>');
-    lines.push('    match resolve id with');
-    lines.push('    | some t => allowed n._type t');
-    lines.push('    | none => false');
-    lines.push('');
     lines.push('def parentOf (n : FCO) : Option _NodeId :=');
     lines.push('  n._parent');
     lines.push('');
-    for (const concept of allConcepts) {
-      emitBounds(concept);
-    }
   };
 
   lines.push(`inductive ${techType('Type')} where`);
@@ -751,6 +521,6 @@ export function generateLeanTypes(dsl: DomainDSL): string {
     }
   }
 
-  emitMetaRules();
+  emitTypeHelpers();
   return lines.join('\n');
 }

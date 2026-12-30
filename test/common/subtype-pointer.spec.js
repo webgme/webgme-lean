@@ -63,18 +63,18 @@ function evaluate(program, terms) {
 describe('a pointer to a type the META does not allow', function () {
     this.timeout(120000);
 
-    it('reads as none in the field, is still set, and breaks the target META rule', function () {
+    // Whether such a target breaks the META is the META check's (test/plugins/CheckWithLean/meta.spec.js).
+    it('reads as none in the field, and the rule sees no target', function () {
         var link = node('/x/l', 'Link', {src: '/x/k'});
         var program = compile([node('/x/k', 'Link'), link], 'forall l in descendants(Link): l->src != null');
-        assert.ok(/_Link_src_target/.test(program.domainModule), 'no target rule');
+        assert.ok(!/_Link_src_target/.test(program.domainModule), 'the generator writes no META rules');
         var term = program.modelModule.match(new RegExp('def (\\S+) : Link := \\{[^}]*_id := ⟨' + gid('/x/l') + '⟩'));
         assert.ok(term, program.modelModule);
-        var log = evaluate(program, ['decide (Linked checkedModel)', '_Link_src_target ' + term[1] + ' resolve',
-            'decide (' + term[1] + '.src = none)']);
-        // The model's theorems for the two broken rules fail with "is false"; nothing else may fail.
+        var log = evaluate(program, ['decide (Linked checkedModel)', 'decide (' + term[1] + '.src = none)']);
+        // The model's theorem for the broken rule fails with "is false"; nothing else may fail.
         var errors = log.split(/\n(?=\S+:\d+:\d+: error)/).filter(function (part) { return /: error/.test(part); });
         assert.ok(errors.every(function (part) { return /proved that the proposition[\s\S]*is false/.test(part); }), log);
-        assert.ok(/\[false, false, true\]/.test(log), log);
+        assert.ok(/\[false, true\]/.test(log), log);
     });
 });
 
