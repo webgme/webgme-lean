@@ -10,3 +10,4 @@ import WebGMELean.Parse
 import WebGMELean.Structure
 import WebGMELean.Text
 import WebGMELean.Rename
+import WebGMELean.Metamodel

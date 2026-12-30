@@ -393,9 +393,34 @@ mistakes of that kind (X01, X02 in nfm2027-bluerov's `experiments/generator-mist
 What is still trusted: WebGME's export and storage format, as the second reader reads it (a test, not a proof), the
 containers, bases and kinds of nodes that the structure check is given, that
 `_ruleText` is the text the user stored (the plugin compares it with the rule set it read), `Parse.lean` as the reading
-of the rule language's syntax, `Rules.lean` and `Runs.lean` as the definition of what a rule means, and for continuous runs the
-theory's equations. Decimal attributes are compared exactly: a `Float` is a value with decidable equality in Lean's
+of the rule language's syntax, `Rules.lean` and `Runs.lean` as the definition of what a rule means, `Metamodel.lean` as
+the definition of what the META requires (see below) together with the META as the plugin read it, and for continuous
+runs the theory's equations. Decimal attributes are compared exactly: a `Float` is a value with decidable equality in Lean's
 logic, so the kernel decides such facts.
+
+## What the META rules mean
+
+The META rules of a domain (`_X_child_type`, the child and member cardinalities, `_X_p_target`) are generated, and
+each node's verdict on them is proved by `decide` on the generated rule. That shows the generated rule's answer, not
+that the rule says what the META says. `lean/WebGMELean/Metamodel.lean` says it: `nodeOk` takes, per concept, what the
+language definition lists (base, mixins, children with bounds, bounds on all children, pointers with targets, sets with
+bounds), works out in Lean what each concept has from its bases and mixins, and answers for one node of the raw model
+whether it meets all of it. After the meaning check, the plugin writes `Generated/MetaMeaning.lean`: the raw model, the
+META as data (`_declTree`, `_conceptTree`) and per node `_meta_<node> : nodeOk … = true` (or `= false` when one of the
+node's META theorems was refused). `evidence.json` records `metaMeaning`: `proved` with the theorems, or `disagrees`
+naming the nodes where the generated rules and `nodeOk` differ (a generator error; the verdicts stand, with a
+warning), or `not checked`. The theorems are among the claims of the recheck folder.
+
+So the generator's META rules, and its working out of inheritance, are no longer trusted; `Metamodel.lean` is. Two
+choices in it follow the generator where WebGME differs, and change no verdict on our seeds:
+
+- A subtype that lists an inherited pointer or set again keeps the topmost ancestor's entry. WebGME joins the
+  subtype's targets to the inherited ones. Among the seeds, only the DeepForge layers list sets again (`inputs`,
+  `outputs` with LayerData added), and those sets have no bounds, so no rule reads them.
+- The types of set members are not checked, only their numbers. WebGME's own META check refuses a member of a
+  concept the set does not list.
+
+Pointer bounds are not META rules, on purpose, so `nodeOk` does not read them either.
 
 ## Checking constraints only
 

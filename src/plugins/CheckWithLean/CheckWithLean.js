@@ -486,6 +486,28 @@ define([
     }
 
     /**
+     * What the META rules mean: per node, the verdict of its generated META rules, derived from
+     * WebGMELean.Metamodel.nodeOk on the model as WebGME reports it (leanCheck.metaMeaningModule). It needs no
+     * generated module, only the theorem results; like the other checks after the verdicts, it has a time limit of
+     * its own and the verdicts stand whatever comes of it.
+     */
+    function runMetaMeaning(program, results, leanDir) {
+        var module = leanCheck.metaMeaningModule(program, results);
+        var modulePath = path.join(leanDir, 'Generated', 'MetaMeaning.lean');
+        if (!module) {
+            return Promise.resolve({results: leanCheck.metaMeaningResults(program, null, '', true), source: ''});
+        }
+        writeIfChanged(modulePath, module.source);
+        return runCommand(buildFor(module.source), leanDir).then(function () {
+            return runCommand(['lake', 'env', 'lean', '-DmaxErrors=0', modulePath], leanDir, 300000);
+        }).then(function (lean) {
+            var log = (lean.stderr || '') + '\n' + (lean.stdout || '');
+            return {results: leanCheck.metaMeaningResults(program, module, log, lean.code === 0 || lean.code === 1),
+                source: module.source, log: log};
+        });
+    }
+
+    /**
      * What a result depends on: the three generated modules, the library files they rest on and the
      * Lean version. The same key
      * means the same proof, whatever commit it was generated from.
@@ -964,6 +986,8 @@ define([
                 }
                 var meaningSource = '';
                 var meaningLog = '';
+                var metaMeaningSource = '';
+                var metaMeaningLog = '';
                 function runFiles(verdict) {
                     var files = {
                         'constraints.txt': text,
@@ -984,6 +1008,10 @@ define([
                     if (meaningSource) {
                         files['Meaning.lean'] = meaningSource;
                         files['meaning.log'] = meaningLog;
+                    }
+                    if (metaMeaningSource) {
+                        files['MetaMeaning.lean'] = metaMeaningSource;
+                        files['metaMeaning.log'] = metaMeaningLog;
                     }
                     if (structureProgram) {
                         // The table and its claims, and the library file that proves the procedures right.
@@ -1047,7 +1075,7 @@ define([
                                 Domain: program && program.domainModule, Constraints: program && program.constraintsModule,
                                 Structure: structureProgram && structureProgram.source, Check: program && program.modelModule,
                                 Verdict: verdict && verdict.source, General: program && program.generalModule,
-                                Agree: program && program.agreeModule, Meaning: meaningSource
+                                Agree: program && program.agreeModule, Meaning: meaningSource, MetaMeaning: metaMeaningSource
                             }
                         }));
                     }
@@ -1145,6 +1173,9 @@ define([
                         translation: lean.translation || [],
                         // Per rule: is its verdict derived from what the rule means, in the model as WebGME reports it?
                         meaning: lean.meaning || [],
+                        // Per node, is the verdict of its META rules derived from what the META means
+                        // (lean/WebGMELean/Metamodel.lean)? Null when not run.
+                        metaMeaning: lean.metaMeaning || null,
                         // The model read a second time from WebGME's export, without its core, and found the same; null when
                         // not asked for (option compareReading).
                         reading: reading,
@@ -1154,6 +1185,7 @@ define([
                         // The time of the Lean run that checked it, also when its answer was kept from an earlier run.
                         structureSeconds: structureRun.seconds,
                         meaningSeconds: lean.meaningAt ? (lean.meaningAt - lean.provedAt) / 1000 : 0,
+                        metaMeaningSeconds: lean.metaMeaningAt ? (lean.metaMeaningAt - lean.meaningAt) / 1000 : 0,
                         startedAt: startedAt.toISOString(),
                         seconds: (lean.checkedAt - startedAt.getTime()) / 1000,
                         // Broken rules only: how long the proofs that they are broken took, and what is missing.
@@ -1236,7 +1268,13 @@ define([
                             }).then(function (meaning) {
                                 meaningSource = meaning.source;
                                 meaningLog = meaning.log || '';
-                                return Object.assign(lean, {meaning: meaning.results, meaningAt: Date.now()});
+                                Object.assign(lean, {meaning: meaning.results, meaningAt: Date.now()});
+                                return lean.modelChecked ? runMetaMeaning(program, lean.results, leanDir) : null;
+                            }).then(function (metaMeaning) {
+                                metaMeaningSource = metaMeaning ? metaMeaning.source : '';
+                                metaMeaningLog = metaMeaning && metaMeaning.log || '';
+                                return Object.assign(lean, {metaMeaning: metaMeaning ? metaMeaning.results : null,
+                                    metaMeaningAt: Date.now()});
                             });
                         });
                     });
@@ -1293,6 +1331,10 @@ define([
                                     'generator error. The result for this model stands.',
                             item.status === 'proved' ? 'info' : 'warning');
                         });
+                        if (lean.metaMeaning && lean.metaMeaning.status === 'disagrees') {
+                            self.createMessage(self.activeNode, lean.metaMeaning.reason + ' The result for this model stands.',
+                                'warning');
+                        }
                         self.logger.info('Lean exited ' + lean.code + ' (' +
                             (lean.domainRebuilt ? 'domain rebuilt' : lean.constraintsRebuilt
                                 ? 'domain reused, constraints rebuilt' : 'domain and constraints reused') + ')');
