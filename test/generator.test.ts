@@ -240,7 +240,7 @@ describe('DSL Generator', () => {
       expect(leanCode).not.toContain('StateRef');
     });
 
-    it('should pregenerate containment and set bounds on the main type', () => {
+    it('should write types for containment and sets, and no META rule for their bounds', () => {
       const dsl = generateDomainDSL({
         name: 'Bounds',
         rootType: 'StateChart',
@@ -280,19 +280,19 @@ describe('DSL Generator', () => {
       const leanCode = generateLeanTypes(dsl);
 
       expect(dsl.mainType).toBe('StateChart');
-      expect(leanCode).toContain('def _StateChart_child_type (m : StateChart) (resolve : _NodeId → Option _Type) : Bool :=');
-      expect(leanCode).toContain('def _StateChart_Element_child_cardinality (m : StateChart) (resolve : _NodeId → Option _Type) : Bool :=');
-      expect(leanCode).toContain('countOfType m._containment .cElement resolve');
-      expect(leanCode).toContain('def _StateChart_child_cardinality (m : StateChart) : Bool :=');
-      expect(leanCode).toContain('m._containment.length');
-      expect(leanCode).toContain('def _Element_refs_member_cardinality (m : Element) : Bool :=');
-      expect(leanCode).toContain('(m.refs).length');
-      expect(leanCode).toContain('def _Element_refs_Element_member_cardinality (m : Element) (resolve : _NodeId → Option _Type) : Bool :=');
+      // The bounds are META rules. Lean decides those from the META tables (lean/WebGMELean/Metamodel.lean), so the
+      // generator writes the types and no rule.
+      expect(leanCode).toContain('structure StateChart extends FCO');
+      expect(leanCode).toContain('refs : List');
+      expect(leanCode).not.toContain('_child_type');
+      expect(leanCode).not.toContain('_child_cardinality');
+      expect(leanCode).not.toContain('_member_cardinality');
+      expect(leanCode).not.toContain('countOfType');
       expect(leanCode).not.toContain('_atLeast_');
       expect(leanCode).not.toContain('_atMost_');
       expect(leanCode).toContain('target : Option _NodeId');
       expect(leanCode).toContain('_pointers : List (String × _NodeId)');
-      // WebGME has no required pointer (a pointer's min/max are never checked): no META rule for it.
+      // WebGME has no required pointer (a pointer's min/max are never checked).
       expect(leanCode).not.toContain('_required');
       expect(leanCode).not.toContain('structure Root');
       expect(leanCode).not.toContain('-- user defined');
@@ -305,7 +305,7 @@ describe('DSL Generator', () => {
 
       expect(leanCode).toContain('_containment : List _NodeId');
       expect(leanCode).toContain('def parentOf (n : FCO) : Option _NodeId :=');
-      expect(leanCode).toContain('def allowed (parent child : _Type) : Bool :=');
+      expect(leanCode).not.toContain('def allowed');      // which child a concept allows is a META rule
       expect(leanCode).not.toContain('inductive _RootChild');
     });
 
@@ -349,8 +349,7 @@ describe('DSL Generator', () => {
       expect(leanCode).toMatch(/\| \.cBox => \[[^\]]*\.cColored[^\]]*\]/);
       expect(leanCode).toContain('structure Box extends FCO deriving Repr');
       expect(leanCode).not.toContain('structure Box extends Colored');
-      expect(leanCode).toContain('def _Box_Swatch_child_cardinality');
-      expect(leanCode).toContain('.cBox => isA child .cSwatch');
+      expect(leanCode).toContain('def isA (child parent : _Type) : Bool :=');
     });
   });
 });

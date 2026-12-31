@@ -25,7 +25,7 @@ WebGME storage ── commit ──▶ evidence router ── looks up the input
    that hash is stored, the element points to it. Otherwise CheckWithLean runs Lean on the element, with
    every rule set written for it, and the new result is stored.
 4. Each element's result is split by where its rules came from: the project, each library, and the
-   metamodel (META rules). The commit's summary says, per source, whether its rules hold on every element
+   metamodel (the META check). The commit's summary says, per source, whether its rules hold on every element
    it was checked on, or on how many they are broken.
 
 Every commit is checked. Commits wait in a queue and are handled one at a time, in order.

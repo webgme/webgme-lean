@@ -160,7 +160,7 @@ A theory with quantities says `"runs": {"time": "continuous"}`, for the reader; 
 
 ## A theory
 
-Two files in the folder `theories` of the app, or in the folder named by `WEBGME_LEAN_THEORIES`; a theory with only discrete runs is
+Two files in the folder `theories` of the app; a theory with only discrete runs is
 the JSON file alone. Theories that come with webgme-lean (`theories/`, such as the runs of the StateChart seed) are found last. The smallest one is
 `test/common/theories/Leaks`: tanks that only leak, so that the water never rises.
 

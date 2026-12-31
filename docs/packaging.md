@@ -75,13 +75,13 @@ Restart the server. In a project, choose a model and the *ConstraintManager* tab
 - **Language model:** any OpenAI-compatible server, set with `LLM_BASE_URL`, `LLM_MODEL` and `LLM_API_KEY`. Checking does not use it. See [drafting.md](drafting.md).
 - **Evidence for each commit:** one more router in the configuration, with the projects to follow. It keeps its results
   on WebGME's MongoDB server, and works with login on or off. See [evidence-store.md](evidence-store.md).
-- **Theories for `always` rules:** put them in the app's `theories/` folder, or name a folder in `WEBGME_LEAN_THEORIES`. Their Lean
-  code runs with the server's rights, so only an administrator should add them. See [always.md](always.md).
+- **Theories for `always` rules:** put them in the app's `theories/` folder. Their Lean code runs with the server's rights, so
+  only an administrator should add them. See [always.md](always.md).
 
 ## What is tested
 
 `npm run test:install` installs the package into new folders, sets it up with the code on this page and checks the SignalFlow
 sample: a plain server with the oldest supported WebGME, the same with login turned on, and a webgme-cli 2.8.5 studio with the newest.
-It runs on every push, see [releasing.md](releasing.md). Two checks started together take turns and both come out right.
+It runs on every push, see [releasing.md](releasing.md). Checks started together run side by side and all come out right.
 
 Not tried: the evidence store from an installed package, Docker, Windows.

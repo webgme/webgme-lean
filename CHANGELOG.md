@@ -46,6 +46,12 @@ First release, to become 0.1.0.
 - Project structure, checked in Lean before any rule and for any language: GUIDs are unique, following containers and bases never
   loops, and only the root lacks a container and only the root, the FCO and library roots lack a base
   (`lean/WebGMELean/Structure.lean`). If a claim fails, the nodes are named with proofs and no rule is checked.
+- The META check: what the metamodel requires of each element is decided as WebGME's own META check decides it
+  (`checkNode`), and proved in Lean, one theorem per element (`lean/WebGMELean/Metamodel.lean`): pointers, sets and
+  attributes the concept does not have, targets, members and children of no allowed concept, bounds per target, read-only
+  attributes, and attribute values by enum, type, range and regular expression. Broken elements are reported in WebGME's
+  words. A pattern with back-references or lookaround leaves that element's META verdict unknown
+  ([docs/lean-encoding.md](docs/lean-encoding.md#what-the-meta-rules-mean)).
 - Facts about decimal attributes are proved too: `Val.ident` compares `Float`s exactly.
 - Option "Read the model twice" (`compareReading`): the model is also read from WebGME's export by a second reader that
   does not use WebGME's core (`src/common/rawProject.js`); no verdict if the readings differ. `evidence.json` records
@@ -105,6 +111,23 @@ First release, to become 0.1.0.
 - A theorem counts as accepted only if Lean reported no error ahead of its `#print axioms` answer. Lean adds a theorem whose
   statement it could not read, and then names no axiom; before, the translation check would have counted such a theorem.
 
+- META verdicts come from the META check and no longer from rules generated per concept; the generated Lean has no META
+  rules. Attribute values, read-only attributes and the member types of sets are now checked. The bounds on all children
+  together, and on all members of a set, are no longer checked, as in WebGME; bounds per target are.
+- The ConstraintManager names a broken element by its place in the project (`FM Receiver / Tuner / Input`), as plugin
+  messages and the evidence page do, and no longer shows its node path.
+
+- Every check has a folder of its own, `lean/Generated/runs/run-<random>`, removed when the check ends. Checks no longer
+  wait for each other; only building the library is done by one at a time. See
+  [incremental-checking.md](docs/incremental-checking.md#the-folder-of-a-run).
+- When Lean fails (time limit, crash, Lean not found, or an error of the plugin), the generated files and the log of each
+  command are saved as a second artifact of the run, `lean-error-log.zip`, and the result has a warning. The run record
+  stays the first artifact.
+- Compiled types and rules are kept by the hash of what they were made from (`lean/Generated/cache/`), so projects keep
+  theirs side by side: going from one project to another and back no longer compiles the types again.
+- The environment variables `WEBGME_LEAN_THEORIES` and `WEBGME_LEAN_DIR` are gone. Theories are in the app's `theories`
+  folder; the Lean project is the app's `lean` folder, or `node_modules/webgme-lean/lean`. A webgme-cli studio reads every
+  variable that starts with `WEBGME_` as a setting, and did not start when one of the two was set.
 - A rule with `always` in a set without a theory is *Not shown*, no longer refused.
 - Rules about discrete runs are generated as `Runs.Always` and `Runs.Eventually`, no longer as `reachableStd` and `supported`.
   With the default settings they mean the same, and give the same verdicts and named places. The runs JSON now says `progress`

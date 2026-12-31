@@ -12,7 +12,7 @@ var assert = require('assert'),
 var EVIDENCE = {
     error: '',
     theorems: [
-        {kind: 'constraint', name: 'Fed_holds', status: 'failed', statement: 'forall i in Input: ...', brokenBy: [{id: '/1/a', name: '<b>a</b>'}]},
+        {kind: 'constraint', name: 'Fed_holds', status: 'failed', statement: 'forall i in Input: ...', brokenBy: [{id: '/1/a', guid: 'g-a', name: '<b>a</b>', place: 'Plant / <b>a</b>'}]},
         {kind: 'constraint', name: 'Named_holds', status: 'proved', statement: 's'},
         {kind: 'constraint', name: 'Deep_holds', status: 'unknown', statement: 's', message: 'maximum recursion depth'},
         {kind: 'meta', name: '_x', status: 'proved'}
@@ -110,7 +110,8 @@ describe('verdicts', function () {
         });
         var blocks = status.children.filter(function (node) { return node.tag === 'section'; })
             .map(function (node) { return node.textContent; });
-        assert.strictEqual(blocks[0], 'Fed: Broken at 1 element<b>a</b> /1/aIn every model: Taking away one Flow breaks it.');
+        // The element is named by its place in the project; its path (/1/a) is not shown.
+        assert.strictEqual(blocks[0], 'Fed: Broken at 1 elementPlant / <b>a</b>In every model: Taking away one Flow breaks it.');
         assert.ok(/^Named: HoldsTool error/.test(blocks[1]));
         assert.strictEqual(blocks[2], 'Deep: No verdictmaximum recursion depth');
         assert.strictEqual(blocks[3], 'Rules of the metamodel: 1 of 3 brokenp: needs a Tank');

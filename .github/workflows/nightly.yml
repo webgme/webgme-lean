@@ -36,4 +36,4 @@ jobs:
       - run: npx playwright install --with-deps chromium-headless-shell
       - run: npm run test:install
         env:
-          WEBGME_VERSION: latest
+          TEST_WEBGME_VERSION: latest

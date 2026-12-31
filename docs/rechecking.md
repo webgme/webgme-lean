@@ -9,7 +9,8 @@ first download of Lean. You trust only Lean.
 
 - **Evidence page:** open a result, open an element, and use *Download for rechecking* under its rules.
 - **Plugin run:** CheckWithLean adds the record to its result as an artifact (`lean-check`), downloadable from the
-  plugin's results dialog.
+  plugin's results dialog. It is always the first artifact. A second one, `lean-error-log`, is there only when Lean
+  failed; it is for finding out why, not for rechecking ([what it holds](incremental-checking.md#the-folder-of-a-run)).
 - **REST:** `GET /rest/blob/download/<artifact hash>` on the WebGME server. The hash is in the evidence store's
   proof record (`artifact`).
 

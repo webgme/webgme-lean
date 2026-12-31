@@ -42,7 +42,7 @@ lake build
 ```
 
 This compiles the four files that generated checks use: `Coverage`, `Argument`, `Always` and `Network`. What CheckWithLean generates
-goes to `lean/Generated/`, see [incremental-checking.md](./incremental-checking.md).
+goes to a folder of its own for every check, under `lean/Generated/runs/`, see [incremental-checking.md](./incremental-checking.md#the-folder-of-a-run).
 
 ## What a check establishes
 
@@ -54,7 +54,7 @@ Lean 4 is both a **theorem prover** and a **programming language**. Those are di
 
 | Mode | How you invoke it | What happens |
 | --- | --- | --- |
-| Check / elaborate | `lake env lean File.lean` (what CheckWithLean does) | Parse, typecheck, reduce proofs. No separate “run.” Success = silence + exit 0. |
+| Check / elaborate | `lake env lean File.lean` (CheckWithLean runs `lean` the same way, in the folder of the check) | Parse, typecheck, reduce proofs. No separate “run.” Success = silence + exit 0. |
 | Interactive commands | `#eval`, `#check` in a file / editor | Elaborator evaluates an expression and prints the result in the message log. |
 | Real program | `def main : IO Unit := …` then `lean --run` or a Lake executable | Runtime executes `IO` (stdin, files, network). Can take user input. |
 
@@ -62,8 +62,9 @@ In this project, constraint “checking” is almost entirely the first mode. Th
 *generated into the source* as `def`s; a constraint is a proposition `C : Scope → Prop`, and
 `theorem C_holds : C checkedModel := by decide` asks Lean to **decide** it during checking (see
 [lean-encoding.md](lean-encoding.md#constraints)). That evaluation *is* the computation — there is
-no second phase that loads a model and calls `main`. META rules are still `Bool` definitions
-checked with `… = true := by decide`.
+no second phase that loads a model and calls `main`. The META check is one theorem per node,
+`_meta_<node> : violations … = [...] := by decide +kernel`
+([lean-encoding.md](lean-encoding.md#what-the-meta-rules-mean)).
 
 So today there is little “execution” in the ordinary sense: the executable story
 would be a Lean program that reads a model (JSON, etc.) at runtime and `#eval`s or

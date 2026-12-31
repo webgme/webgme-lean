@@ -17,6 +17,12 @@ var assert = require('assert'),
 
 var LEAN_DIR = path.join(__dirname, '../../lean');
 var THEORIES = path.join(__dirname, '../../theories');
+// Where theories are looked for; a test puts a folder of its own in front.
+var searched = [THEORIES];
+
+function theoriesFor(text, kind) {
+    return theories.forText(text, kind, searched);
+}
 var metamodel = JSON.parse(fs.readFileSync(path.join(__dirname, '../../examples/statechart/metamodel.json'), 'utf8'));
 var HEADER = 'constraintset S for StateChart\nuses StatechartRuns\n';
 
@@ -54,7 +60,7 @@ function build(nodes, text) {
     var types = {};
     dsl.typeDefinitions.forEach(function (type) { types[type.name] = type; });
     return leanCheck.buildProgram({domainSource: leanFix.generateLeanTypes(dsl), scopeType: 'StateChart', rootId: '/c', nodes: nodes,
-        text: text, types: types, theories: theories.forText(text, 'StateChart')});
+        text: text, types: types, theories: theoriesFor(text, 'StateChart')});
 }
 
 function lean(file) {
@@ -101,19 +107,14 @@ function check(nodes, body, header) {
 describe('runs: always, never, eventually (docs/always.md#runs)', function () {
     this.timeout(180000);
 
-    var folder = process.env.WEBGME_LEAN_THEORIES;
     // init -> a -> b -> init, and init -> end: a light that can be switched off. off is never entered.
     var light = chart(['init>a', 'a>b', 'b>init', 'init>end'], ['end'], ['off']);
 
     before(function () {
         assert.strictEqual(spawnSync('lake', ['build', 'WebGMELean'], {cwd: LEAN_DIR}).status, 0);
-        process.env.WEBGME_LEAN_THEORIES = THEORIES;
     });
     after(function () {
-        delete process.env.WEBGME_LEAN_THEORIES;
-        if (folder !== undefined) {
-            process.env.WEBGME_LEAN_THEORIES = folder;
-        }
+        searched = [THEORIES];
     });
 
     describe('always', function () {
@@ -174,11 +175,11 @@ describe('runs: always, never, eventually (docs/always.md#runs)', function () {
             fs.mkdirSync(path.join(dir, 'StateChart'));
             fs.writeFileSync(path.join(dir, 'StateChart', 'StatechartRuns.json'),
                 JSON.stringify({scope: 'StateChart', runs: Object.assign({}, runs, given)}));
-            process.env.WEBGME_LEAN_THEORIES = dir;
+            searched = [dir, THEORIES];
             try {
                 return fn();
             } finally {
-                process.env.WEBGME_LEAN_THEORIES = THEORIES;
+                searched = [THEORIES];
                 fs.rmSync(dir, {recursive: true});
             }
         }
@@ -267,12 +268,12 @@ describe('runs: always, never, eventually (docs/always.md#runs)', function () {
             fs.mkdirSync(path.join(dir, 'StateChart'));
             fs.writeFileSync(path.join(dir, 'StateChart', 'StatechartRuns.json'),
                 JSON.stringify({scope: 'StateChart', runs: {start: 'Start', step: 'Transition', state: {name: 'active', of: 'State'}}}));
-            process.env.WEBGME_LEAN_THEORIES = dir;
+            searched = [dir, THEORIES];
             try {
                 var said = error('always active.name != ""');
                 assert.ok(/name the concept Start/.test(said), said);
             } finally {
-                process.env.WEBGME_LEAN_THEORIES = THEORIES;
+                searched = [THEORIES];
                 fs.rmSync(dir, {recursive: true});
             }
         });
@@ -280,13 +281,13 @@ describe('runs: always, never, eventually (docs/always.md#runs)', function () {
 
     describe('theories with runs', function () {
         it('need no Lean file', function () {
-            var found = theories.forText(HEADER, 'StateChart');
+            var found = theoriesFor(HEADER, 'StateChart');
             assert.deepStrictEqual(Object.keys(found), ['StatechartRuns']);
             assert.strictEqual(found.StatechartRuns.source, '');
             assert.strictEqual(found.StatechartRuns.runs.start, 'InitState');
         });
         it('are found only in the folder of their kind here', function () {
-            assert.deepStrictEqual(theories.forText(HEADER, 'Other'), {});
+            assert.deepStrictEqual(theoriesFor(HEADER, 'Other'), {});
         });
     });
 

@@ -45,7 +45,7 @@ named after the library, under one of the theory folders:
 ```
 
 `<Library>` is the library's own name (`SEAM`, not `ALC_EP_Meta.SEAM`). The theory folders are, in this order:
-`$WEBGME_LEAN_THEORIES`, `<app>/theories`, and `node_modules/webgme-lean/theories`. A theory that is not in the library's
+`<app>/theories`, then `node_modules/webgme-lean/theories`. A theory that is not in the library's
 folder is looked for at the top of the same folders, as for a project's own rules. Restart the server after adding one.
 
 **Compatibility check.** A theory names the concepts it is about, as the library names them: its `scope`, the concepts

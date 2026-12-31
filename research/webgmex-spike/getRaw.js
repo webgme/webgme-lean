@@ -15,14 +15,8 @@ const SPIKE = __dirname;
 const [seedName, modelPath, rulesFile] = process.argv.slice(2);
 const text = rulesFile ? fs.readFileSync(rulesFile, 'utf8') : '';
 const scope = (text.match(/^\s*constraintset\s+\S+\s+for\s+(\S+)/m) || [])[1] || '';
-const privateDir = path.join(process.env.SPIKE_TMP || os.tmpdir(), 'spike-lean');
-if (!fs.existsSync(path.join(privateDir, 'lean-toolchain'))) {
-    fs.cpSync(path.join(SPIKE, '../../lean'), privateDir, {recursive: true, filter: file => !/[\\/]Generated[\\/]/.test(file)});
-    fs.mkdirSync(path.join(privateDir, 'Generated'), {recursive: true});
-}
-// After the config is read: WebGME takes WEBGME_* variables as config keys.
+// Every check has a folder of its own in the Lean project (leanRun.startRun), so no copy of it is needed.
 const lib = require(path.join(BLUEROV, 'experiments/measurement/lib.js'));
-process.env.WEBGME_LEAN_DIR = privateDir;
 const AdmZip = require(path.join(BLUEROV, 'node_modules/adm-zip'));
 
 (async () => {

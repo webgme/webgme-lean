@@ -2,10 +2,9 @@
 /*eslint-env node, browser*/
 
 /**
- * Generates Lean modules for a model instance and runs them with the
- * toolchain in the lean/ directory. Domain types and constraint defs are
- * written to Generated/Domain.lean and rebuilt only when that text changes,
- * so repeated checks of different instances reuse the compiled domain.
+ * Generates Lean modules for a model instance and runs them with the toolchain in the lean/ directory. Every
+ * run has a folder of its own there (leanRun.startRun), removed when it ends; the compiled domain types and
+ * constraint defs are kept by the hash of their text, so repeated checks reuse them.
  */
 
 define([
@@ -46,13 +45,11 @@ define([
     'use strict';
 
     var leanDirectory = leanRun.leanDirectory,
-        runCommand = leanRun.runCommand,
-        sha256 = leanRun.sha256,
-        withLock = leanRun.withLock;
+        sha256 = leanRun.sha256;
 
-    // `lake build` for the library modules a generated module imports, besides those named: `lake env lean` does not
-    // build them, and a fresh install has none built (Parse and Runs were missed this way).
-    function buildFor(source, named) {
+    // The library modules a generated module imports, besides those named. Lake has to build them before Lean reads
+    // the module: Lean does not, and a fresh install has none built (Parse and Runs were missed this way).
+    function libraryModules(source, named) {
         var modules = (named || []).slice();
         (String(source || '').match(/^import WebGMELean\.\S+/gm) || []).forEach(function (line) {
             var name = line.slice('import '.length);
@@ -60,7 +57,7 @@ define([
                 modules.push(name);
             }
         });
-        return ['lake', 'build'].concat(modules);
+        return modules;
     }
 
     pluginMetadata = JSON.parse(pluginMetadata);
@@ -207,40 +204,6 @@ define([
         });
     }
 
-    /**
-     * The structure check, before any rule: GUIDs, containers and bases as WebGME's core claims to keep them
-     * (projectStructure, WebGMELean.Structure). Lean runs again only when the table changed.
-     */
-    function runStructure(structure, leanDir) {
-        var generatedDir = path.join(leanDir, 'Generated');
-        var storedPath = path.join(generatedDir, 'structure.json');
-        var sourcePath = path.join(generatedDir, 'Structure.lean');
-        var key = sha256([structure.source, fs.readFileSync(path.join(leanDir, 'lean-toolchain'), 'utf8'),
-            fs.readFileSync(path.join(leanDir, 'WebGMELean/Structure.lean'), 'utf8')].join('\n'));
-        var stored = null;
-        try {
-            stored = JSON.parse(fs.readFileSync(storedPath, 'utf8'));
-        } catch (err) {
-            stored = null;
-        }
-        var began = Date.now();
-        if (stored && stored.key === key) {
-            return Promise.resolve({results: stored.results, log: stored.log, reused: true, seconds: stored.seconds || 0});
-        }
-        writeIfChanged(sourcePath, structure.source);
-        return runCommand(['lake', 'build', 'WebGMELean.Structure'], leanDir).then(function () {
-            return runCommand(['lake', 'env', 'lean', sourcePath], leanDir);
-        }).then(function (lean) {
-            var log = (lean.stderr || '') + '\n' + (lean.stdout || '');
-            var results = projectStructure.results(structure, log);
-            var seconds = (Date.now() - began) / 1000;
-            if (lean.code === 0 || lean.code === 1) {
-                fs.writeFileSync(storedPath, JSON.stringify({key: key, results: results, log: log, seconds: seconds}) + '\n');
-            }
-            return {results: results, log: log, reused: false, seconds: seconds};
-        });
-    }
-
     function indexTypes(definitions) {
         var types = {};
         (definitions || []).forEach(function (type) {
@@ -254,111 +217,133 @@ define([
         return String(id).split('+').pop() || 'Domain';
     }
 
-    function writeIfChanged(filePath, contents) {
-        var next = String(contents || '');
-        var previous = null;
-        try {
-            previous = fs.readFileSync(filePath, 'utf8');
-        } catch (err) {
-            previous = null;
-        }
-        if (previous === next) {
-            return false;
-        }
-        fs.mkdirSync(path.dirname(filePath), {recursive: true});
-        fs.writeFileSync(filePath, next);
-        return true;
+    /**
+     * What every compiled module and kept answer depends on besides its own text: the version of Lean and the
+     * library. One hash of all of it, so a change to either makes every run start afresh.
+     */
+    function libraryKey(leanDir) {
+        var folder = path.join(leanDir, 'WebGMELean');
+        return sha256([fs.readFileSync(path.join(leanDir, 'lean-toolchain'), 'utf8')].concat(
+            fs.readdirSync(folder).filter(function (name) { return /\.lean$/.test(name); }).sort().map(function (name) {
+                return name + '\n' + fs.readFileSync(path.join(folder, name), 'utf8');
+            })).join('\n'));
+    }
+
+    // Builds the library modules that `source` imports, besides those named. Nothing to build is no command.
+    function buildLibraryFor(run, source, named, timeoutMs) {
+        var modules = libraryModules(source, named);
+        return modules.length ? run.library(modules, timeoutMs) : Promise.resolve({code: 0, stdout: '', stderr: ''});
     }
 
     /**
-     * Write the three generated modules and check the model against them.
-     *
-     *   Generated/Domain.lean       types and META rules       (changes with the META)
-     *   Generated/Constraints.lean  constraint defs            (changes with the constraint text)
-     *   Generated/Check.lean        the model and its theorems (changes every run)
-     *
-     * Each module is rewritten only when its text changes, so Lake reuses Domain.olean while
-     * constraints are edited, and both .olean files while only the model changes.
+     * The structure check, before any rule: GUIDs, containers and bases as WebGME's core claims to keep them
+     * (projectStructure, WebGMELean.Structure). Lean runs again only when the table changed.
      */
-    // Where `lean -o` puts a generated module, so that Meaning.lean can import it. Lean writes it only for a file
-    // without errors.
-    function compiledPath(leanDir, name) {
-        return path.join(leanDir, '.lake', 'build', 'lib', 'lean', 'Generated', name + '.olean');
+    function runStructure(structure, run, leanDir, library) {
+        var key = sha256([structure.source, library].join('\n'));
+        var stored = leanRun.cached(leanDir, 'structure', key);
+        var began = Date.now();
+        if (stored) {
+            return Promise.resolve({results: stored.results, log: stored.log, reused: true, seconds: stored.seconds || 0});
+        }
+        run.write('Structure', structure.source);
+        return run.library(['WebGMELean.Structure']).then(function () {
+            return run.lean('Structure');
+        }).then(function (lean) {
+            var log = (lean.stderr || '') + '\n' + (lean.stdout || '');
+            var results = projectStructure.results(structure, log);
+            var seconds = (Date.now() - began) / 1000;
+            if (lean.code === 0 || lean.code === 1) {
+                leanRun.keep(leanDir, 'structure', key, {results: results, log: log, seconds: seconds});
+            }
+            return {results: results, log: log, reused: false, seconds: seconds};
+        });
     }
 
-    // `-o` arguments that keep the checked file as a module for runMeaning, after removing an older one.
-    function keepCompiled(program, leanDir, name) {
-        var target = compiledPath(leanDir, name);
-        try {
-            fs.unlinkSync(target);
-        } catch (err) {
-            // There was none.
-        }
-        return program.meaning && program.keepCompiled ? ['-o', target] : [];
-    }
+    /**
+     * Write the three generated modules into the run's folder and check the model against them.
+     *
+     *   Generated/Domain.lean       the types of the META's concepts  (changes with the META)
+     *   Generated/Constraints.lean  constraint defs                   (changes with the constraint text)
+     *   Generated/Check.lean        the model and its theorems        (changes every run)
+     *
+     * Domain and Constraints do not depend on the model. Their compiled form is kept in the cache of the Lean
+     * project under the hash of what it was made from, so a run compiles them only when no run before it had the
+     * same META, or the same constraints. Projects keep theirs side by side.
+     */
+    function runIncrementalCheck(program, run, leanDir, library) {
+        var domainKey = sha256([library, program.domainModule].join('\n'));
+        var constraintsKey = sha256([library, program.domainModule, program.constraintsModule].join('\n'));
+        var domainRebuilt = false;
+        var constraintsRebuilt = false;
+        var built = {stdout: '', stderr: '', commands: []};
 
-    function runIncrementalCheck(program, leanDir) {
-        var generatedDir = path.join(leanDir, 'Generated');
-        var domainPath = path.join(generatedDir, 'Domain.lean');
-        var constraintsPath = path.join(generatedDir, 'Constraints.lean');
-        var checkPath = path.join(generatedDir, 'Check.lean');
-        var hashPath = path.join(generatedDir, 'modules.hash');
-        var hashes = {
-            // With the version of Lean: another version cannot read the compiled files.
-            domain: sha256(program.domainModule + fs.readFileSync(path.join(leanDir, 'lean-toolchain'), 'utf8')),
-            constraints: sha256(program.constraintsModule)
-        };
-        var stored = {};
-        var domainChanged;
-        var constraintsChanged;
-        try {
-            stored = JSON.parse(fs.readFileSync(hashPath, 'utf8'));
-        } catch (err) {
-            stored = {};
-        }
-        domainChanged = writeIfChanged(domainPath, program.domainModule) || stored.domain !== hashes.domain;
-        constraintsChanged = writeIfChanged(constraintsPath, program.constraintsModule) ||
-            stored.constraints !== hashes.constraints ||
-            // Lake's build folder can be gone while the texts stay, as after deleting .lake: build again.
-            !fs.existsSync(compiledPath(leanDir, 'Constraints'));
-        writeIfChanged(checkPath, program.modelModule);
-
-        function result(code, stdout, stderr, command) {
-            return {
-                code: code,
-                stdout: stdout || '',
-                stderr: stderr || '',
-                command: command,
-                domainRebuilt: domainChanged,
-                constraintsRebuilt: domainChanged || constraintsChanged,
-                checkPath: checkPath,
-                domainPath: domainPath,
-                constraintsPath: constraintsPath
-            };
+        function result(lean, more) {
+            return Object.assign({
+                code: lean.code,
+                stdout: built.stdout + (lean.stdout || ''),
+                stderr: built.stderr + (lean.stderr || ''),
+                command: built.commands.concat([lean.command]).join(' && '),
+                domainRebuilt: domainRebuilt,
+                constraintsRebuilt: domainRebuilt || constraintsRebuilt
+            }, more);
         }
 
-        function checkModel(build) {
-            var prefix = build ? 'lake build Generated.Constraints && ' : '';
-            // All errors are wanted: each names a rule that is broken. Lean stops after 100 by default.
-            return runCommand(['lake', 'env', 'lean', '-DmaxErrors=0'].concat(keepCompiled(program, leanDir, 'Check'), [checkPath]),
-                leanDir).then(function (lean) {
-                return Object.assign(result(lean.code,
-                    ((build && build.stdout) || '') + (lean.stdout || ''),
-                    ((build && build.stderr) || '') + (lean.stderr || ''),
-                    prefix + 'lake env lean -DmaxErrors=0 ' + checkPath), {modelChecked: true});
+        // Is the library built as far as these modules go? Not after a fresh install, or when .lake was removed.
+        function libraryBuilt(modules) {
+            return modules.every(function (module) {
+                return fs.existsSync(path.join.apply(path, [leanDir, '.lake', 'build', 'lib', 'lean'].concat(module.split('.'))) + '.olean');
             });
         }
 
-        if (!domainChanged && !constraintsChanged) {
-            return checkModel(null);
-        }
-        // Building Constraints builds Domain first, and Lake skips Domain when it is unchanged.
-        return runCommand(['lake', 'build', 'Generated.Constraints'], leanDir).then(function (build) {
-            if (build.code !== 0) {
-                return result(build.code, build.stdout, build.stderr, 'lake build Generated.Constraints');
+        // The compiled module from the cache, or compiled now and then given to the cache. `needs` are the library
+        // modules it imports: a module from the cache is of no use without them.
+        function compiled(name, key, needs, prepare) {
+            if (run.fetch(name, key)) {
+                return libraryBuilt(needs) ? Promise.resolve(null) : run.library(needs).then(function (library) {
+                    return library.code === 0 ? null : library;
+                });
             }
-            fs.writeFileSync(hashPath, JSON.stringify(hashes) + '\n');
-            return checkModel(build);
+            return prepare().then(function (library) {
+                return library.code !== 0 ? library : run.lean(name, {keep: true, asPackage: true});
+            }).then(function (lean) {
+                if (lean.code === 0) {
+                    run.share(name, key);
+                    built.stdout += lean.stdout || '';
+                    built.stderr += lean.stderr || '';
+                    built.commands.push(lean.command);
+                }
+                return lean;
+            });
+        }
+
+        run.write('Domain', program.domainModule);
+        run.write('Constraints', program.constraintsModule);
+        run.write('Check', program.modelModule);
+        return compiled('Domain', domainKey, [], function () {
+            domainRebuilt = true;
+            return Promise.resolve({code: 0});
+        }).then(function (domain) {
+            if (domain && domain.code !== 0) {
+                // An error in the types is not an error of a rule. Lake's form of the message keeps it from being
+                // read as one (leanCheck.invalidRules reads Lean's form, of Constraints.lean).
+                return result(Object.assign({}, domain, {
+                    stdout: String(domain.stdout || '').replace(/^(\S*Domain\.lean:\d+:\d+:) error(\([^)]*\))?: /gm, 'error: $1 ')
+                }));
+            }
+            return compiled('Constraints', constraintsKey, libraryModules(program.constraintsModule, []), function () {
+                constraintsRebuilt = true;
+                return buildLibraryFor(run, program.constraintsModule, []);
+            }).then(function (constraints) {
+                if (constraints && constraints.code !== 0) {
+                    return result(constraints);
+                }
+                // All errors are wanted: each names a rule that is broken. Lean stops after 100 by default.
+                return run.lean('Check', {args: ['-DmaxErrors=0'], keep: !!(program.meaning && program.keepCompiled)})
+                    .then(function (lean) {
+                        return result(lean, {modelChecked: true});
+                    });
+            });
         });
     }
 
@@ -366,37 +351,26 @@ define([
      * Check the theorems that hold for every model. They depend on the constraints and the library, not
      * on the model, so Lean runs again only when one of those changed. They are no part of the verdict.
      */
-    function runGeneral(program, leanDir) {
-        var generatedDir = path.join(leanDir, 'Generated');
-        var storedPath = path.join(generatedDir, 'general.json');
-        var generalPath = path.join(generatedDir, 'General.lean');
+    function runGeneral(program, run, leanDir, library) {
         var key;
-        var stored = null;
+        var stored;
         if (!program.generalModule) {
             return Promise.resolve([]);
         }
-        key = sha256([program.domainModule, program.constraintsModule, program.generalModule].concat(
-            ['lean-toolchain', 'WebGMELean/Coverage.lean', 'WebGMELean/Argument.lean', 'WebGMELean/Always.lean', 'WebGMELean/Network.lean',
-                'WebGMELean/Reach.lean', 'WebGMELean/Runs.lean'].map(function (file) {
-                return fs.readFileSync(path.join(leanDir, file), 'utf8');
-            })).join('\n'));
-        try {
-            stored = JSON.parse(fs.readFileSync(storedPath, 'utf8'));
-        } catch (err) {
-            stored = null;
-        }
-        if (stored && stored.key === key) {
+        key = sha256([program.domainModule, program.constraintsModule, program.generalModule, library].join('\n'));
+        stored = leanRun.cached(leanDir, 'general', key);
+        if (stored) {
             return Promise.resolve(stored.results);
         }
-        writeIfChanged(generalPath, program.generalModule);
-        return runCommand(buildFor(program.generalModule, ['WebGMELean.Coverage', 'WebGMELean.Argument', 'WebGMELean.Always',
-            'WebGMELean.Network', 'WebGMELean.Reach']), leanDir).then(function () {
-            return runCommand(['lake', 'env', 'lean', generalPath], leanDir);
+        run.write('General', program.generalModule);
+        return buildLibraryFor(run, program.generalModule, ['WebGMELean.Coverage', 'WebGMELean.Argument', 'WebGMELean.Always',
+            'WebGMELean.Network', 'WebGMELean.Reach']).then(function () {
+            return run.lean('General');
         }).then(function (lean) {
             var results = leanCheck.generalResults(program, lean.stdout);
             // A time limit is not an answer to keep.
             if (lean.code === 0 || lean.code === 1) {
-                fs.writeFileSync(storedPath, JSON.stringify({key: key, results: results}) + '\n');
+                leanRun.keep(leanDir, 'general', key, {results: results});
             }
             return results;
         });
@@ -406,35 +380,24 @@ define([
      * The translation check: each rule's generated Lean says what the rule means (leanCheck.agreeResults). Like the
      * general theorems it names no model, so Lean runs again only when the constraints or the library changed.
      */
-    function runAgree(program, leanDir) {
-        var generatedDir = path.join(leanDir, 'Generated');
-        var storedPath = path.join(generatedDir, 'agree.json');
-        var agreePath = path.join(generatedDir, 'Agree.lean');
+    function runAgree(program, run, leanDir, library) {
         var key;
-        var stored = null;
+        var stored;
         if (!program.agreeModule) {
             return Promise.resolve(leanCheck.agreeResults(program, ''));
         }
-        key = sha256([program.domainModule, program.constraintsModule, program.agreeModule].concat(
-            ['lean-toolchain', 'WebGMELean/Argument.lean', 'WebGMELean/Rules.lean', 'WebGMELean/RulesAgree.lean',
-                'WebGMELean/Parse.lean', 'WebGMELean/Coverage.lean'].map(function (file) {
-                return fs.readFileSync(path.join(leanDir, file), 'utf8');
-            })).join('\n'));
-        try {
-            stored = JSON.parse(fs.readFileSync(storedPath, 'utf8'));
-        } catch (err) {
-            stored = null;
-        }
-        if (stored && stored.key === key) {
+        key = sha256([program.domainModule, program.constraintsModule, program.agreeModule, library].join('\n'));
+        stored = leanRun.cached(leanDir, 'agree', key);
+        if (stored) {
             return Promise.resolve(stored.results);
         }
-        writeIfChanged(agreePath, program.agreeModule);
-        return runCommand(buildFor(program.agreeModule, ['WebGMELean.RulesAgree']), leanDir).then(function () {
-            return runCommand(['lake', 'env', 'lean', agreePath], leanDir);
+        run.write('Agree', program.agreeModule);
+        return buildLibraryFor(run, program.agreeModule, ['WebGMELean.RulesAgree']).then(function () {
+            return run.lean('Agree');
         }).then(function (lean) {
             var results = leanCheck.agreeResults(program, lean.stdout);
             if (lean.code === 0 || lean.code === 1) {
-                fs.writeFileSync(storedPath, JSON.stringify({key: key, results: results}) + '\n');
+                leanRun.keep(leanDir, 'agree', key, {results: results});
             }
             return results;
         });
@@ -444,15 +407,14 @@ define([
      * After a check that found something broken: the same model with every verdict as a theorem that Lean accepts
      * (leanCheck.verdictModule). It has a longer time limit of its own, and the verdicts stand whatever comes of it.
      */
-    function runVerdict(program, results, output, leanDir) {
+    function runVerdict(program, results, output, run) {
         var source = leanCheck.verdictModule(program, results, output);
-        var verdictPath = path.join(leanDir, 'Generated', 'Verdict.lean');
         if (!source) {
             return Promise.resolve(null);
         }
-        writeIfChanged(verdictPath, source);
-        return runCommand(['lake', 'env', 'lean', '-DmaxErrors=0'].concat(keepCompiled(program, leanDir, 'Verdict'), [verdictPath]),
-            leanDir, 300000).then(function (lean) {
+        run.write('Verdict', source);
+        return run.lean('Verdict', {args: ['-DmaxErrors=0'], keep: !!(program.meaning && program.keepCompiled),
+            timeoutMs: 300000}).then(function (lean) {
             return {
                 source: source,
                 error: leanCheck.noteProofs({results: results, source: source,
@@ -464,15 +426,13 @@ define([
     /**
      * Task 3 of the translation check: each verdict derived from what the rule means, in the model as WebGME reports
      * it (leanCheck.meaningModule). Starts from the checked model as a module: Check.lean when it had no errors,
-     * else Verdict.lean, where every verdict is a theorem. Like the verdict proofs, it has a time limit of its own,
-     * and the verdicts stand whatever comes of it.
+     * else Verdict.lean, where every verdict is a theorem (Lean keeps a module only for a file without errors).
+     * Like the verdict proofs, it has a time limit of its own, and the verdicts stand whatever comes of it.
      */
-    function runMeaning(program, results, verdict, leanDir) {
+    function runMeaning(program, results, verdict, run) {
         var verdicts = {};
-        var importName = fs.existsSync(compiledPath(leanDir, 'Check')) ? 'Generated.Check' :
-            verdict && fs.existsSync(compiledPath(leanDir, 'Verdict')) ? 'Generated.Verdict' : null;
+        var importName = run.has('Check') ? 'Generated.Check' : verdict && run.has('Verdict') ? 'Generated.Verdict' : null;
         var module;
-        var meaningPath = path.join(leanDir, 'Generated', 'Meaning.lean');
         if (!program.meaning || !program.keepCompiled) {
             return Promise.resolve({results: [], source: ''});
         }
@@ -486,9 +446,9 @@ define([
         if (!module) {
             return Promise.resolve({results: leanCheck.meaningResults(program, verdicts, null, ''), source: ''});
         }
-        writeIfChanged(meaningPath, module.source);
-        return runCommand(buildFor(module.source, ['WebGMELean.RulesFacts']), leanDir).then(function () {
-            return runCommand(['lake', 'env', 'lean', '-DmaxErrors=0', meaningPath], leanDir, 300000);
+        run.write('Meaning', module.source);
+        return buildLibraryFor(run, module.source, ['WebGMELean.RulesFacts']).then(function () {
+            return run.lean('Meaning', {args: ['-DmaxErrors=0'], timeoutMs: 300000});
         }).then(function (lean) {
             var log = (lean.stderr || '') + '\n' + (lean.stdout || '');
             return {results: leanCheck.meaningResults(program, verdicts, module, log), source: module.source, log: log};
@@ -500,25 +460,26 @@ define([
      * each node's violations, then one theorem per node that states exactly those, checked by the kernel. The
      * results are theorem results of kind 'meta' (leanCheck.metaResults).
      */
-    function runMetaCheck(program, leanDir, nodesById) {
-        var generated = path.join(leanDir, 'Generated');
+    function runMetaCheck(program, run, nodesById) {
         var modules;
         var theorems;
         if (!program.meta) {
             return Promise.resolve(null);
         }
         modules = leanCheck.metaModules(program);
-        writeIfChanged(path.join(generated, 'MetaFacts.lean'), modules.facts);
-        writeIfChanged(path.join(generated, 'MetaEval.lean'), modules.eval);
-        return runCommand(['lake', 'build', 'WebGMELean.Metamodel', 'Generated.MetaFacts'], leanDir, 900000).then(function (built) {
+        run.write('MetaFacts', modules.facts);
+        run.write('MetaEval', modules.eval);
+        return run.library(['WebGMELean.Metamodel'], 900000).then(function (library) {
+            return library.code !== 0 ? library : run.lean('MetaFacts', {keep: true, asPackage: true, timeoutMs: 900000});
+        }).then(function (built) {
             if (built.code !== 0) {
                 return {results: [], error: 'The META tables did not build: ' + leanLines(built.stdout + '\n' + built.stderr).slice(-3).join(' '),
                     facts: modules.facts, source: '', log: built.stdout + built.stderr};
             }
-            return runCommand(['lake', 'env', 'lean', path.join(generated, 'MetaEval.lean')], leanDir, 600000).then(function (evaluated) {
+            return run.lean('MetaEval', {timeoutMs: 600000}).then(function (evaluated) {
                 theorems = leanCheck.metaTheoremModule(program, leanCheck.readMetaEval(program, evaluated.stdout));
-                writeIfChanged(path.join(generated, 'Meta.lean'), theorems.source);
-                return runCommand(['lake', 'env', 'lean', '-DmaxErrors=0', path.join(generated, 'Meta.lean')], leanDir, 900000);
+                run.write('Meta', theorems.source);
+                return run.lean('Meta', {args: ['-DmaxErrors=0'], timeoutMs: 900000});
             }).then(function (lean) {
                 var log = (lean.stderr || '') + '\n' + (lean.stdout || '');
                 return {results: leanCheck.metaResults(program, theorems, log, nodesById), facts: modules.facts,
@@ -706,6 +667,46 @@ define([
             plugin.result.addArtifact(hash);
             plugin.logger.info('Saved Lean run record ' + hash);
             return hash;
+        });
+    }
+
+    /**
+     * The end of a run's folder. When Lean failed (a command ended without an answer, or the plugin stopped with an
+     * error), what the run wrote for Lean and the log of every command are kept as a second artifact,
+     * lean-error-log, and the user is told. Then the folder is removed. If the artifact cannot be saved the folder
+     * stays, and the message says where; it is removed a day later.
+     */
+    function closeRun(plugin, run, error) {
+        var files;
+        var artifact;
+        if (!run) {
+            return Promise.resolve();
+        }
+        if (!error && !run.failed()) {
+            run.end();
+            return Promise.resolve();
+        }
+        try {
+            files = run.files();
+            if (error) {
+                files['error.txt'] = String(error.stack || error.message || error);
+            }
+            artifact = plugin.blobClient.createArtifact('lean-error-log');
+        } catch (readErr) {
+            run.end();
+            return Promise.resolve();
+        }
+        return artifact.addFiles(files).then(function () {
+            return artifact.save();
+        }).then(function (hash) {
+            plugin.result.addArtifact(hash);
+            plugin.createMessage(plugin.activeNode, 'Lean did not finish every step. What it was given and the log of ' +
+                'each command are in lean-error-log.zip.', 'warning');
+            run.end();
+        }, function (saveErr) {
+            plugin.logger.error('Could not save the Lean error log:', saveErr);
+            plugin.createMessage(plugin.activeNode, 'Lean did not finish every step. Its files could not be saved as an ' +
+                'artifact; they are on the server in ' + run.dir + ' for a day.', 'warning');
         });
     }
 
@@ -961,7 +962,7 @@ define([
             }
             text = joined.text;
             if (!fs.existsSync(path.join(leanDir, 'lean-toolchain'))) {
-                callback(new Error('No Lean project found. Set WEBGME_LEAN_DIR, or run lake update in lean/.'), self.result);
+                callback(new Error('No Lean project found: neither ./lean nor ./node_modules/webgme-lean/lean has a lean-toolchain.'), self.result);
                 return;
             }
 
@@ -975,6 +976,9 @@ define([
             function proceed(structure) {
                 var structureProgram;
                 var structureRun = null;
+                // The folder of this run, from the first Lean command on (leanRun.startRun).
+                var run = null;
+                var library;
                 try {
                     dsl = leanFix.generateDomainDSL({
                         name: projectName(self),
@@ -1110,17 +1114,17 @@ define([
                             }
                         }));
                     }
-                    saveRunRecord(self, files).then(function () {
-                        report();
-                        self.result.setSuccess(true);
-                        callback(null, self.result);
-                    }).catch(function (saveErr) {
+                    saveRunRecord(self, files).catch(function (saveErr) {
                         self.logger.error('Could not save the Lean run record:', saveErr);
                         self.createMessage(
                             self.activeNode,
                             'The run record could not be saved: ' + (saveErr.message || saveErr),
                             'warning'
                         );
+                    }).then(function () {
+                        // After the run record, so that the record stays the first artifact.
+                        return closeRun(self, run);
+                    }).then(function () {
                         report();
                         self.result.setSuccess(true);
                         callback(null, self.result);
@@ -1273,32 +1277,34 @@ define([
 
                 compareReading().then(function (compared) {
                     reading = compared;
-                    return withLock(leanDir, function () {
+                    run = leanRun.startRun(leanDir);
+                    library = libraryKey(leanDir);
+                    return Promise.resolve().then(function () {
                         startedAt = new Date();
-                        return runStructure(structureProgram, leanDir).then(function (checked) {
+                        return runStructure(structureProgram, run, leanDir, library).then(function (checked) {
                             structureRun = checked;
                             // A project that is not in shape gets no verdict: every rule takes its shape for granted.
                             return checked.results.every(function (rule) { return rule.verdict === 'holds'; }) ?
-                                runIncrementalCheck(program, leanDir) : {structureBroken: true};
+                                runIncrementalCheck(program, run, leanDir, library) : {structureBroken: true};
                         }).then(function (lean) {
                             if (lean.structureBroken) {
                                 return lean;
                             }
                             // Without built constraints there is nothing to state the theorems about.
-                            return (lean.modelChecked ? runGeneral(program, leanDir) : Promise.resolve([])).then(function (general) {
+                            return (lean.modelChecked ? runGeneral(program, run, leanDir, library) : Promise.resolve([])).then(function (general) {
                                 lean.general = general;
-                                return lean.modelChecked ? runAgree(program, leanDir) : [];
+                                return lean.modelChecked ? runAgree(program, run, leanDir, library) : [];
                             }).then(function (translation) {
                                 Object.assign(lean, {translation: translation, results: theoremsOf(lean), checkedAt: Date.now()});
-                                return runVerdict(program, lean.results, outputOf(lean), leanDir);
+                                return runVerdict(program, lean.results, outputOf(lean), run);
                             }).then(function (verdict) {
                                 Object.assign(lean, {verdict: verdict, provedAt: Date.now()});
-                                return lean.modelChecked ? runMeaning(program, lean.results, verdict, leanDir) : {results: [], source: ''};
+                                return lean.modelChecked ? runMeaning(program, lean.results, verdict, run) : {results: [], source: ''};
                             }).then(function (meaning) {
                                 meaningSource = meaning.source;
                                 meaningLog = meaning.log || '';
                                 Object.assign(lean, {meaning: meaning.results, meaningAt: Date.now()});
-                                return lean.modelChecked ? runMetaCheck(program, leanDir, nodesById) : null;
+                                return lean.modelChecked ? runMetaCheck(program, run, nodesById) : null;
                             }).then(function (meta) {
                                 metaFactsSource = meta ? meta.facts : '';
                                 metaSource = meta ? meta.source : '';
@@ -1391,7 +1397,7 @@ define([
                         publish(leanLog({
                             code: lean.code,
                             command: lean.command,
-                            cwd: leanDir,
+                            cwd: run.dir + ' (the folder of this check, removed after it)',
                             note: reuseNote(lean),
                             stdout: lean.stdout,
                             stderr: lean.stderr
@@ -1402,7 +1408,9 @@ define([
                             lean.verdict);
                     });
                 }).catch(function (runErr) {
-                    callback(runErr, self.result);
+                    closeRun(self, run, runErr).then(function () {
+                        callback(runErr, self.result);
+                    });
                 });
             }
         });

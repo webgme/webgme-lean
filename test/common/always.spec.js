@@ -13,6 +13,8 @@ var assert = require('assert'),
     verdicts = require('../../src/common/verdicts');
 
 var LEAN_DIR = path.join(__dirname, '../../lean');
+// The theories of these tests, then those that come with webgme-lean.
+var THEORIES = [path.join(__dirname, 'theories'), path.join(__dirname, '../../theories')];
 var HEADER = 'constraintset S for Plant\nuses Leaks\n';
 
 function rule(name, body) {
@@ -35,7 +37,7 @@ function build(text, tanks) {
     dsl.typeDefinitions.forEach(function (type) { types[type.name] = type; });
     var names = Object.keys(tanks || {});
     var options = {
-        domainSource: leanFix.generateLeanTypes(dsl), scopeType: 'Plant', types: types, rootId: '/1', text: text, theories: theories.forText(text),
+        domainSource: leanFix.generateLeanTypes(dsl), scopeType: 'Plant', types: types, rootId: '/1', text: text, theories: theories.forText(text, undefined, THEORIES),
         nodes: [{id: '/1', name: 'p', metaType: 'Plant', attributes: {name: 'p'}, pointers: {}, sets: {},
             children: names.map(function (name) { return '/1/' + name; })}].concat(names.map(function (name) {
             return {id: '/1/' + name, name: name, metaType: 'Tank', pointers: {}, sets: {}, children: [],
@@ -71,16 +73,7 @@ function check(text, tanks) {
 }
 
 describe('always(...) (docs/always.md)', function () {
-    var folder = process.env.WEBGME_LEAN_THEORIES;
     this.timeout(60000);
-
-    before(function () { process.env.WEBGME_LEAN_THEORIES = path.join(__dirname, 'theories'); });
-    after(function () {
-        delete process.env.WEBGME_LEAN_THEORIES;
-        if (folder !== undefined) {
-            process.env.WEBGME_LEAN_THEORIES = folder;
-        }
-    });
 
     it('is proved for every moment, or not shown with the place and the reason', function () {
         var found = check(rule('Dry', 'forall b in Tank: always abs(b.h) <= 2') + rule('Low', 'forall t in Tank: always abs(t.h) <= 1.5') +
@@ -136,12 +129,11 @@ describe('always(...) (docs/always.md)', function () {
     });
 
     it('does not take a theory from outside its folder', function () {
-        assert.deepStrictEqual(theories.forText('constraintset S for Plant\nuses NotThere\n'), {});
+        assert.deepStrictEqual(theories.forText('constraintset S for Plant\nuses NotThere\n', undefined, THEORIES), {});
         assert.throws(function () { constraintCheck.parseText('constraintset S for Plant\nuses ../secret\n'); });
     });
 
     it('checks that what the theory reads is what WebGME holds, and refuses a raw model that differs', function () {
-        process.env.WEBGME_LEAN_THEORIES = path.join(__dirname, 'theories');
         var built = build(HEADER + rule('Dry', 'forall x in Tank: always abs(x.h) <= 2'), {a: [1, 0.5], b: [0.5, 1]});
         assert.ok(built.program.ok, built.program.error);
         assert.strictEqual(spawnSync('lake', ['build', 'WebGMELean.RulesFacts', 'WebGMELean.Always', 'WebGMELean.Network'],
@@ -172,10 +164,6 @@ describe('always(...) (docs/always.md)', function () {
             return body.replace('("level", (.num (1)))', '("level", (.num (1.5)))');
         });
         assert.strictEqual(changed.status, 'inputs failed', JSON.stringify(changed));
-        process.env.WEBGME_LEAN_THEORIES = folder;
-        if (folder === undefined) {
-            delete process.env.WEBGME_LEAN_THEORIES;
-        }
     });
 
     it('leaves "always" and "uses" free as names', function () {

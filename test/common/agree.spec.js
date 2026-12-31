@@ -88,16 +88,9 @@ function statechart() {
     var dsl = leanFix.generateDomainDSL(metamodel);
     var types = {};
     var text = fs.readFileSync(path.join(folder, 'constraints.wgl'), 'utf8');
-    var saved = process.env.WEBGME_LEAN_THEORIES;
     var given;
     dsl.typeDefinitions.forEach(function (type) { types[type.name] = type; });
-    process.env.WEBGME_LEAN_THEORIES = path.join(__dirname, '../../theories');
-    given = theories.forText(text, 'StateChart');
-    if (saved === undefined) {
-        delete process.env.WEBGME_LEAN_THEORIES;
-    } else {
-        process.env.WEBGME_LEAN_THEORIES = saved;
-    }
+    given = theories.forText(text, 'StateChart', [path.join(__dirname, '../../theories')]);
     return leanCheck.buildProgram({domainSource: leanFix.generateLeanTypes(dsl), scopeType: 'StateChart', rootId: model.root,
         nodes: model.nodes, text: text, types: types, theories: given});
 }
@@ -116,7 +109,6 @@ function runChart(given) {
     var dir = fs.mkdtempSync(path.join(os.tmpdir(), 'agree-runs-'));
     var dsl = leanFix.generateDomainDSL(metamodel);
     var types = {};
-    var saved = process.env.WEBGME_LEAN_THEORIES;
     var given2;
     function node(id, metaType, extra) {
         return Object.assign({id: id, name: id.split('/').pop(), metaType: metaType, attributes: {name: id.split('/').pop()}, sets: {},
@@ -132,15 +124,9 @@ function runChart(given) {
     fs.mkdirSync(path.join(dir, 'StateChart'));
     fs.writeFileSync(path.join(dir, 'StateChart', 'StatechartRuns.json'), JSON.stringify({scope: 'StateChart',
         runs: Object.assign({}, JSON.parse(fs.readFileSync(runsFile, 'utf8')).runs, given)}));
-    process.env.WEBGME_LEAN_THEORIES = dir;
     try {
-        given2 = theories.forText(RUN_RULES, 'StateChart');
+        given2 = theories.forText(RUN_RULES, 'StateChart', [dir, path.join(__dirname, '../../theories')]);
     } finally {
-        if (saved === undefined) {
-            delete process.env.WEBGME_LEAN_THEORIES;
-        } else {
-            process.env.WEBGME_LEAN_THEORIES = saved;
-        }
         fs.rmSync(dir, {recursive: true});
     }
     return leanCheck.buildProgram({domainSource: leanFix.generateLeanTypes(dsl), scopeType: 'StateChart', rootId: '/c',

@@ -197,4 +197,62 @@ describe('CheckWithLean META check, against WebGME\'s', function () {
             return out.ours[nodePath].status === 'proved' || out.ours[nodePath].refutedBy === out.ours[nodePath].name;
         }));
     });
+
+    // The plugin is run in this process, so it uses the same leanRun: one command of its run is made to end as a
+    // time limit ends it.
+    describe('the folder of a run', function () {
+        var fs = require('fs'),
+            path = require('path'),
+            leanRun = WebGME.requirejs('webgme-lean/leanRun'),
+            runs = path.join(leanRun.leanDirectory(), 'Generated', 'runs'),
+            startRun = leanRun.startRun;
+
+        afterEach(function () {
+            leanRun.startRun = startRun;
+        });
+
+        async function run() {
+            return new Promise(function (resolve) {
+                manager.executePlugin('CheckWithLean', {scope: '', text: ''}, {project: project, commitHash: commitHash,
+                    branchName: 'master', activeNode: paths.good, activeSelection: []}, function (err, out) {
+                    resolve(out || {error: String(err)});
+                });
+            });
+        }
+
+        it('is gone after a check, and there is no error log', async function () {
+            var before = fs.existsSync(runs) ? fs.readdirSync(runs) : [];
+            var result = await run();
+            assert.strictEqual(result.artifacts.length, 1, 'only the run record');
+            assert.deepStrictEqual(fs.readdirSync(runs), before);
+        });
+
+        it('is kept as lean-error-log when Lean does not finish, and then removed', async function () {
+            var folder;
+            leanRun.startRun = function (leanDir) {
+                var made = startRun(leanDir);
+                var lean = made.lean;
+                folder = made.dir;
+                made.lean = function (name, options) {
+                    // Meta is the last command: the verdicts of the rules are in by then.
+                    return lean(name, name === 'Meta' ? Object.assign({}, options, {timeoutMs: 1}) : options);
+                };
+                return made;
+            };
+            var result = await run();
+            assert.strictEqual(result.artifacts.length, 2, JSON.stringify(result.messages));
+            var record = await manager.blobClient.getMetadata(result.artifacts[0]);
+            var log = await manager.blobClient.getMetadata(result.artifacts[1]);
+            assert.strictEqual(record.name, 'lean-check.zip');
+            assert.strictEqual(log.name, 'lean-error-log.zip');
+            var zip = new AdmZip(Buffer.from(await manager.blobClient.getObject(result.artifacts[1])));
+            var names = zip.getEntries().map(function (entry) { return entry.entryName; });
+            assert.ok(names.indexOf('Generated/Check.lean') !== -1 && names.indexOf('Generated/Meta.lean') !== -1, names.join(' '));
+            var metaLog = names.filter(function (name) { return /^logs\/\d+-Meta\.log$/.test(name); })[0];
+            assert.ok(metaLog, names.join(' '));
+            assert.match(zip.readAsText(metaLog), /exit: stopped \(time limit or signal\)/);
+            assert.ok(result.messages.some(function (item) { return /lean-error-log\.zip/.test(item.message); }));
+            assert.strictEqual(fs.existsSync(folder), false, 'the folder is removed once the log is saved');
+        });
+    });
 });

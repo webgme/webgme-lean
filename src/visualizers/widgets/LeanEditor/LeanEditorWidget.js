@@ -1153,8 +1153,12 @@ define([
             if (item.brokenBy.length) {
                 var list = add(block, 'ul', '', '');
                 item.brokenBy.slice(0, SHOWN).forEach(function (node) {
-                    var entry = add(list, 'li', '', (node.name || 'unnamed') + ' ');
-                    add(entry, 'code', '', node.id);
+                    // By its place in the project, as on the evidence page. A node's path is not shown: it names the
+                    // node only within one commit. The GUID, which stays with the node, is the tooltip.
+                    var entry = add(list, 'li', '', node.place || node.name || 'unnamed');
+                    if (node.guid) {
+                        entry.title = node.guid;
+                    }
                 });
                 if (item.brokenBy.length > SHOWN) {
                     add(list, 'li', '', 'and ' + (item.brokenBy.length - SHOWN) + ' more');
