@@ -8,6 +8,10 @@ config.plugin.allowServerExecution = true;
 // The plugin is not registered on any seed's validPlugins list. Show it for every project.
 config.plugin.displayAll = true;
 
+// The StateChart seed of the demo server. It stays out of webgme-setup.json, which lists what the package holds: the
+// package has no seeds.
+config.seedProjects.basePaths.push(path.join(__dirname, '../src/seeds/StateChart'));
+
 config.requirejsPaths = config.requirejsPaths || {};
 config.requirejsPaths['webgme-lean'] = './src/common';
 
