@@ -72,5 +72,5 @@ concepts); later ones take well under a second. The compiled types are kept in `
 `description`, other models are asked whether the rule says that, and the answer lists their doubts. A doubt is a
 warning to show to the user, never a verdict.
 
-Without WebGME, `ConstraintMCPServer` and `createMCPHandler` from the package `webgme-lean` offer the same tools. Give them `compile` (see
-`src/common/leanDraft.js`). Without it they check only the grammar, and say so.
+The tools are offered only through WebGME's server, at the address above; the package has no API for Node programs
+without WebGME.

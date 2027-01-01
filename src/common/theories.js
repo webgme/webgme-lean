@@ -1,6 +1,6 @@
 /**
  * Theories: how the models of a language behave, and what follows for every model (docs/always.md). A theory is two files,
- * <Name>.json and <Name>.lean, in the folder `theories` of the app or in WEBGME_LEAN_THEORIES. They are read from the server only:
+ * <Name>.json and <Name>.lean, in the folder `theories` of the app. They are read from the server only:
  * Lean code can do anything the server can, so it never comes from a project.
  * Used by the CheckWithLean plugin (RequireJS) and by leanDraft.js (Node).
  */
@@ -15,17 +15,16 @@
 
     // The app's own first; then those that come with webgme-lean (theories/), such as the runs of the StateChart seed.
     function folders() {
-        return [process.env.WEBGME_LEAN_THEORIES, path.join(process.cwd(), 'theories'),
-            path.join(process.cwd(), 'node_modules', 'webgme-lean', 'theories')]
-            .filter(Boolean).filter(function (folder, index, list) { return list.indexOf(folder) === index; });
+        return [path.join(process.cwd(), 'theories'), path.join(process.cwd(), 'node_modules', 'webgme-lean', 'theories')];
     }
 
     /**
      * The theories that the text names with `uses`, by name. One that does not exist is left out. With the kind of the project
      * (WebGME's project kind, usually the name of its seed), the folder of that name is searched first: `theories/<kind>/<Name>`.
-     * Theories of different languages can then share a name.
+     * Theories of different languages can then share a name. `searched`, a list of folders, takes the place of the
+     * server's folders; it is for tests, which bring theories of their own.
      */
-    function forText(text, kind) {
+    function forText(text, kind, searched) {
         var found = {};
         var names = [];
         try {
@@ -34,12 +33,13 @@
             return found;       // Not valid text; the check itself says why.
         }
         var places = [];
-        folders().forEach(function (folder) {
+        var given = searched || folders();
+        given.forEach(function (folder) {
             if (typeof kind === 'string' && /^[A-Za-z][\w.-]*$/.test(kind)) {
                 places.push(path.join(folder, kind));
             }
         });
-        places = places.concat(folders());
+        places = places.concat(given);
         names.filter(function (name) { return /^[A-Za-z]\w*$/.test(name); }).forEach(function (name) {
             places.some(function (folder) {
                 var file = path.join(folder, name);

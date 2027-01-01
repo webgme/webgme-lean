@@ -26,7 +26,7 @@ flowchart TB
   meta & model & rules --> generate
   theory["Equations of the language, optional"] -.-> generate
   generate --> lean
-  lean --> results["Result per rule: holds, or broken and where"]
+  lean --> results["Result per rule: holds, or broken and where<br/>Metamodel: which elements break it"]
   lean --> record["Run record: all Lean files"]
   evidence[("Evidence for each commit, optional")]
   record -.-> evidence
@@ -35,10 +35,18 @@ flowchart TB
 1. **You write rules** in the *ConstraintManager* tab. It knows the names in your metamodel and completes them.
 2. **The CheckWithLean plugin generates Lean code** from the metamodel, the rules and the model. Only what changed is compiled again
    ([incremental checking](docs/incremental-checking.md)).
-3. **Lean checks the proofs.** A rule that holds is proved. For a broken one, the elements at fault are named, and that is proved
-   too.
-4. **For rules of four common shapes** there is a second theorem, about every model of the language: what the rule amounts to
+3. **Lean checks the project, then the rules.** First it proves that the project is in shape: no two elements share a
+   GUID, and containers and bases never loop ([project structure](docs/lean-encoding.md#project-structure)). It decides what
+   the metamodel requires of each element, as WebGME's own META check does
+   ([the META check](docs/lean-encoding.md#what-the-meta-rules-mean)). Then the rules: one that holds is proved. For a broken
+   one, the elements at fault are named, and that is proved too.
+4. **Lean checks the step into Lean as well.** It reads each rule from the text you wrote and proves that the generated code
+   says what the rule means ([details](docs/lean-encoding.md#is-the-generated-lean-what-the-rule-says)).
+5. **For rules of four common shapes** there is a second theorem, about every model of the language: what the rule amounts to
    ([details](docs/lean-encoding.md#for-every-model)).
+
+Lean knows an element by its GUID, which stays with it through moves, renames and commits. Results name it by its place in
+the project, such as `Primitive / Input` in the picture.
 
 | Result | Meaning |
 | --- | --- |
@@ -47,9 +55,14 @@ flowchart TB
 | Not a valid rule | The rule cannot be put into Lean; the message says why |
 | No verdict | Lean did not settle it, for example because it ran out of time |
 | Always holds, Not shown | For [rules about behavior](docs/always.md) |
+| Rules of the metamodel: all hold, or *k* of *n* broken | What the metamodel requires of the *n* elements checked; the broken ones are listed in WebGME's words |
 
-**What you have to trust:** Lean's kernel, and the step from the WebGME model and rules to the Lean files. That step is tested, not
-proved. Every run record has the Lean files, so you can read them and run Lean on them yourself.
+**What you have to trust:** Lean's kernel; the definitions, written once in Lean, of what a rule and a metamodel mean
+(`lean/WebGMELean`); and that the model given to Lean is the one WebGME stored. That last step is tested, not proved, and an
+option reads the model a second time with code that does not use WebGME's core. For the forms of rules that the translation
+check covers, the parser and the generator need not be trusted.
+[What is still trusted](docs/lean-encoding.md#is-the-generated-lean-what-the-rule-says) has the whole list. Every run record
+has the Lean files and a script, so anyone can [recheck it with Lean alone](docs/rechecking.md).
 
 ### Optional parts
 
@@ -141,10 +154,13 @@ The rules are stored in the project, as the registry item `constraints` of its r
 | `src/plugins/ValidateConstraints` | Checks only that the rules are well formed |
 | `src/plugins/GenerateConstraintLanguage` | Writes the concepts of a metamodel to a JSON file |
 | `src/visualizers/panels`, `src/visualizers/widgets` | The ConstraintManager tab |
-| `src/common` | Reading the metamodel, parsing rules, generating Lean, running Lean, the words for results |
+| `src/common` | Reading the metamodel and the model, parsing rules, generating Lean, running Lean, the words for results |
 | `src/routers/leanllm`, `src/nl`, `src/mcp` | Drafting rules with a language model |
 | `src/evidence`, `src/routers/evidence` | Evidence for each commit |
-| `lean/WebGMELean` | The Lean library that generated files use: theorems proved once, for every model |
+| `lean/WebGMELean` | The Lean library that generated files use: what a rule, a metamodel and a project in shape mean, and theorems proved once, for every model |
+| `theories` | Runs and functions for languages that come with webgme-lean (`StateChart`) |
+| `scripts` | For maintainers: the release check, the README's picture, the committed bundles |
+| `research` | Plans and spikes; not part of the npm package |
 | `examples/statechart` | Rules for the `StateChart` seed with a sample model, and small Lean examples |
 
 ## Documentation
@@ -163,7 +179,8 @@ npm test                 # needs Lean
 npm run test:install     # installs the package into new servers and checks a sample there
 ```
 
-Every push runs both on GitHub. Issues and pull requests are welcome.
+Every push runs both on GitHub. Issues and pull requests are welcome. A change that users can notice adds its line to the
+[changelog](CHANGELOG.md); version numbers and the steps of a release are in [Releasing](docs/releasing.md).
 
 ## License
 

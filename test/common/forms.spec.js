@@ -19,6 +19,11 @@ var assert = require('assert'),
 var LEAN_DIR = path.join(__dirname, '../../lean');
 var THEORIES = path.join(__dirname, 'theories');
 
+// The theories of these tests, then those that come with webgme-lean.
+function theoriesFor(text, kind) {
+    return theories.forText(text, kind, [THEORIES, path.join(__dirname, '../../theories')]);
+}
+
 function concept(pathOf, name, extra) {
     return Object.assign({
         path: pathOf, guid: name.toLowerCase() + '-guid', name: name, fullyQualifiedName: name,
@@ -133,23 +138,12 @@ function rule(body) {
 describe('forms beyond forall and exists (docs/constraint-tutorial.md)', function () {
     this.timeout(180000);
 
-    var folder = process.env.WEBGME_LEAN_THEORIES;
-
     before(function () {
         var built = spawnSync('lake', ['build', 'WebGMELean'], {cwd: LEAN_DIR, encoding: 'utf8'});
-        process.env.WEBGME_LEAN_THEORIES = THEORIES;
         if (built.error) {
             this.skip();
         }
         assert.strictEqual(built.status, 0, built.stdout + built.stderr);
-    });
-
-    after(function () {
-        if (folder === undefined) {
-            delete process.env.WEBGME_LEAN_THEORIES;
-        } else {
-            process.env.WEBGME_LEAN_THEORIES = folder;
-        }
     });
 
     describe('define', function () {
@@ -315,7 +309,7 @@ describe('forms beyond forall and exists (docs/constraint-tutorial.md)', functio
     describe('functions of a theory', function () {
         it('are called by name, with the elements and values of the rule', function () {
             var text = 'uses NetHelpers\n' + rule('forall s in State: named(s) and fedAtMost(s, 1)');
-            var given = theories.forText(text);
+            var given = theoriesFor(text);
             assert.ok(given.NetHelpers, 'test/common/theories/NetHelpers');
             assert.strictEqual(check(net({states: ['a', 'b'], flows: ['a>b']}), text, given), 'proved');
             assert.deepStrictEqual(check(net({states: ['a', 'b'], flows: ['a>b', 'a>b']}), text, given), ['/a/b']);
@@ -323,23 +317,23 @@ describe('forms beyond forall and exists (docs/constraint-tutorial.md)', functio
 
         it('say what they take', function () {
             var text = 'uses NetHelpers\n' + rule('forall g in Group: named(g)');
-            assert.match(build(net({}), text, theories.forText(text)).error, /named takes a State, and g is a Group/);
+            assert.match(build(net({}), text, theoriesFor(text)).error, /named takes a State, and g is a Group/);
             text = 'uses NetHelpers\n' + rule('forall s in State: named(s, s)');
-            assert.match(build(net({}), text, theories.forText(text)).error, /named takes 1 argument/);
+            assert.match(build(net({}), text, theoriesFor(text)).error, /named takes 1 argument/);
         });
 
         it('give no verdict when a proof rests on an axiom that Lean takes on trust', function () {
             var text = 'uses Trusting\n' + rule('forall s in State: fine(s)');
-            var result = check(net({}), text, theories.forText(text));
+            var result = check(net({}), text, theoriesFor(text));
             assert.ok(result.unknown, JSON.stringify(result));
             assert.match(result.unknown, /sorry/);
         });
 
         it('are looked up first in the folder of the project kind', function () {
-            assert.strictEqual(theories.forText('uses Kinds\n', 'NetKind').Kinds.about, 'For nets.');
-            assert.strictEqual(theories.forText('uses Kinds\n', 'Other').Kinds.about, 'For any language.');
-            assert.strictEqual(theories.forText('uses Kinds\n').Kinds.about, 'For any language.');
-            assert.strictEqual(theories.forText('uses Kinds\n', '../NetKind').Kinds.about, 'For any language.');
+            assert.strictEqual(theoriesFor('uses Kinds\n', 'NetKind').Kinds.about, 'For nets.');
+            assert.strictEqual(theoriesFor('uses Kinds\n', 'Other').Kinds.about, 'For any language.');
+            assert.strictEqual(theoriesFor('uses Kinds\n').Kinds.about, 'For any language.');
+            assert.strictEqual(theoriesFor('uses Kinds\n', '../NetKind').Kinds.about, 'For any language.');
         });
     });
 

@@ -1864,6 +1864,16 @@
     var OFFENDING = '_offending';
     var OFFENDING_SHOWN = 10;
 
+    // Lean's words when it stops at a limit rather than at a mistake. Only the memory limit is a setting of the server
+    // (config.plugin.CheckWithLean.memoryMB); the others have messages of their own (undecided).
+    var RESOURCE_LIMIT = /excessive memory consumption|maximum recursion depth|deterministic timeout|\(kernel\) deep recursion/;
+    var MEMORY_LIMIT = /excessive memory consumption/;
+
+    // Did Lean stop at one of its limits somewhere in this output? Then what it was proving is not decided.
+    function stoppedAtLimit(text) {
+        return RESOURCE_LIMIT.test(String(text || ''));
+    }
+
     function generatorCheck(name) {
         return GENERATOR_CHECKS[String(name).replace(/^(_kids_faithful|_number_faithful|_ptr_faithful)_\d+$/, '$1')] || null;
     }
@@ -5137,6 +5147,7 @@
             leanErrors(options && options.log).forEach(function (error) {
                 var nearest = null;
                 var described;
+                var limit;
                 decls.forEach(function (decl) {
                     if (decl.line <= error.line) {
                         nearest = decl;
@@ -5149,6 +5160,15 @@
                     return;
                 }
                 seen[nearest.name] = true;
+                limit = MEMORY_LIMIT.exec(error.lines.join('\n'));
+                if (limit) {
+                    // Not a mistake of the model or of the generator: Lean stopped at a limit.
+                    failures.push({kind: 'program', name: nearest.name, body: '',
+                        detail: 'Lean stopped at a limit (' + limit[0] + ') while checking ' +
+                            nearest.name.replace(/_holds$/, '') + ', so there is no verdict. The model may need more ' +
+                            'than the server allows (config.plugin.CheckWithLean.memoryMB).'});
+                    return;
+                }
                 described = nearest.kind === 'theorem' ? describeTheorem(nearest.name) : null;
                 if (!described) {
                     failures.push({
@@ -5268,25 +5288,38 @@
                 concepts[node.metaType] = true;
             }
         });
+        // Lean stopped at one of its limits (the server's memory limit, recursion depth, its own step count): what it
+        // was proving is not decided either way, and the error says nothing about the model or the generator.
+        var exhausted = '';
         leanErrors(options.log).forEach(function (error) {
             var nearest = null;
+            var limit = MEMORY_LIMIT.exec(error.lines.join('\n'));
             decls.forEach(function (decl) {
                 if (decl.line <= error.line) {
                     nearest = decl;
                 }
             });
+            if (limit) {
+                exhausted = exhausted || 'Lean stopped at a limit (' + limit[0] + ')' +
+                    (nearest ? ' while checking ' + nearest.name.replace(/_holds$/, '') : '') +
+                    ', so there is no verdict. The model may need more than the server allows ' +
+                    '(config.plugin.CheckWithLean.memoryMB).';
+            }
             if (!nearest || nearest.kind !== 'theorem') {
-                broken = broken || 'The generated program is broken: ' + error.message;
+                broken = broken || (limit ? '' : 'The generated program is broken: ' + error.message);
                 return;
             }
             if (errors[nearest.name]) {
                 return;
             }
             errors[nearest.name] = error.lines.slice(0, 6).join('\n');
-            open[nearest.name] = undecided(error, sections.some(function (item) {
+            open[nearest.name] = limit ? exhausted : undecided(error, sections.some(function (item) {
                 return item.name + '_holds' === nearest.name;
             })) && undecidedText(nearest.name.replace(/_holds$/, ''), error);
         });
+        if (exhausted) {
+            broken = exhausted;
+        }
         if (options.finished && options.exitCode !== 0 && !broken && !Object.keys(errors).length) {
             broken = 'Lean failed without naming a theorem.';
         }
@@ -5629,6 +5662,7 @@
         invalidRules: invalidRules,
         constraintSections: constraintSections,
         generalResults: generalResults,
+        stoppedAtLimit: stoppedAtLimit,
         agreeResults: agreeResults,
         meaningModule: meaningModule,
         meaningResults: meaningResults,

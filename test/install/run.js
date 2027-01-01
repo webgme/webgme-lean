@@ -11,7 +11,9 @@
  * expected.json, and the ConstraintManager tab is opened in a browser.
  *
  *   MONGO_URL=mongodb://127.0.0.1:27017   also try the plain server with login turned on
- *   WEBGME_VERSION=latest                 WebGME of the plain server (default: the oldest we support)
+ *   TEST_WEBGME_VERSION=latest            WebGME of the plain server (default: the oldest we support). Not WEBGME_...:
+ *                                         a webgme-cli studio reads every such variable as a setting and refuses unknown ones
+ *   BROWSER_CHANNEL=chrome                use the installed Chrome instead of Playwright's own browser
  *   KEEP=1                                keep the folders
  */
 const assert = require('assert');
@@ -30,10 +32,8 @@ const work = fs.mkdtempSync(path.join(os.tmpdir(), 'webgme-lean-install-'));
 const expected = JSON.parse(fs.readFileSync(path.join(__dirname, 'expected.json'), 'utf8'));
 const guide = fs.readFileSync(path.join(ROOT, 'docs/packaging.md'), 'utf8');
 
-// The server must use the installed package, and no language model.
+// No language model.
 const env = Object.assign({}, process.env, {NODE_ENV: 'test', LLM_BASE_URL: 'http://127.0.0.1:9/v1'});
-delete env.WEBGME_LEAN_DIR;
-delete env.WEBGME_LEAN_THEORIES;
 
 const log = text => console.log(text);
 const wait = ms => new Promise(resolve => setTimeout(resolve, ms));
@@ -83,7 +83,7 @@ function plainServer(spec) {
     const oldest = require(path.join(ROOT, 'package.json')).peerDependencies.webgme.replace(/^\D*/, '');
     fs.mkdirSync(path.join(folder, 'config'), {recursive: true});
     fs.writeFileSync(path.join(folder, 'package.json'), '{"name": "plain-server", "version": "1.0.0", "private": true}\n');
-    run(folder, 'npm', ['install', '--no-audit', '--no-fund', 'webgme@' + (process.env.WEBGME_VERSION || oldest), spec]);
+    run(folder, 'npm', ['install', '--no-audit', '--no-fund', 'webgme@' + (process.env.TEST_WEBGME_VERSION || oldest), spec]);
     fs.writeFileSync(path.join(folder, 'config/config.default.js'), fromGuide('A plain WebGME server', 'js') + '\nmodule.exports = config;\n');
     fs.writeFileSync(path.join(folder, 'config/index.js'), 'module.exports = require(\'./config.\' + (process.env.NODE_ENV || \'default\'));\n');
     fs.writeFileSync(path.join(folder, 'app.js'), `const config = require('./config'), webgme = require('webgme');
@@ -155,7 +155,7 @@ async function checkRules(base, headers, owner, project, name, item) {
 }
 
 async function openTab(base, token, owner, project, node) {
-    const browser = await chromium.launch();
+    const browser = await chromium.launch(process.env.BROWSER_CHANNEL ? {channel: process.env.BROWSER_CHANNEL} : {});
     try {
         const context = await browser.newContext({viewport: {width: 1500, height: 950}});
         if (token) {
@@ -203,7 +203,7 @@ auth.connect().then(() => auth.addUser('${USER}', 'tester@example.com', '${PASSW
         const made = await fetch(base + '/api/projects/' + owner + '/Signals', {method: 'PUT',
             headers: Object.assign({'Content-Type': 'application/json'}, headers), body: JSON.stringify({type: 'file', seedName: 'SignalFlowSystem'})});
         assert.equal(made.status, 204, 'The sample project was not created');
-        // All at once: checks share files on the server, so they must take turns.
+        // All at once: every check has a folder of its own on the server, so they run side by side.
         await Promise.all(Object.keys(expected).map(name => checkRules(base, headers, owner, 'Signals', name, expected[name])));
         await openTab(base, token, owner, 'Signals', Object.values(expected)[0].node);
         log('ok: ' + title + ', WebGME ' + version(folder, 'webgme') + ', webgme-lean ' + version(folder, 'webgme-lean'));
@@ -225,11 +225,15 @@ async function main() {
         spec = path.resolve(spec);
     }
     const plain = plainServer(spec);
-    for (const file of ['LICENSE', 'THIRD-PARTY-NOTICES.txt', 'lean/lean-toolchain', 'lean/WebGMELean/Coverage.lean']) {
+    for (const file of ['LICENSE', 'THIRD-PARTY-NOTICES.txt', 'lean/lean-toolchain', 'lean/WebGMELean/Coverage.lean',
+        'src/plugins/CheckWithLean/CheckWithLean.js', 'src/routers/evidence/evidence.js', 'webgme-setup.json']) {
         assert(fs.existsSync(path.join(plain, 'node_modules/webgme-lean', file)), 'The package lacks ' + file);
     }
+    // What a WebGME server does not need stays in the repository.
+    for (const file of ['dist', 'docs', 'src/seeds', 'theories', 'examples', 'app.js']) {
+        assert(!fs.existsSync(path.join(plain, 'node_modules/webgme-lean', file)), 'The package holds ' + file);
+    }
     assert(!fs.existsSync(path.join(plain, 'node_modules/webgme-lean/node_modules/webgme')), 'A second copy of WebGME was installed');
-    run(plain, 'node', ['-e', 'if (typeof require("webgme-lean").parseConstraint !== "function") process.exit(1)']);
     await tryServer('plain server', plain, false);
     if (process.env.MONGO_URL) {
         await tryServer('plain server with login', plain, true);

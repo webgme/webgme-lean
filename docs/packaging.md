@@ -11,10 +11,12 @@ Lean side is generated from the metamodel of whatever project is open.
 | --- | --- | --- |
 | `src/plugins/CheckWithLean` | Generates Lean from the metamodel, model and rules, runs Lean, reports the result | Yes |
 | `src/visualizers` (`LeanEditor`) | The *ConstraintManager* tab, where rules are written and checked | For users in the browser |
-| `src/routers/leanllm` | Drafts rules from plain English with a language model, and the bot's endpoint | Optional |
-| `src/routers/evidence`, `src/evidence` | Checks every commit and stores the results | Optional |
+| `src/routers/leanllm` | Drafts rules from plain English with a language model, and the bot's endpoint | Optional, off until configured |
+| `src/routers/evidence`, `src/evidence` | Checks every commit and stores the results | Optional, off until configured |
 | `lean/` | The Lean library that generated files build on | Yes |
-| `dist/` | For Node programs without WebGME: the parser, the generator of Lean types, the drafting tools | No |
+
+The package holds nothing else: no example language or models, no documentation, no demo server. Those are in the
+repository ([github.com/webgme/webgme-lean](https://github.com/webgme/webgme-lean)).
 
 ## What the server needs
 
@@ -25,6 +27,59 @@ Lean side is generated from the metamodel of whatever project is open.
 - Memory for large models: 12 GB for a safety argument of 9,500 elements, about 1 GB for one of 700.
 
 Users need nothing but the browser.
+
+## Limits and the sandbox
+
+Every check runs Lean on the server. Four settings, in WebGME's configuration, bound what one check may take and what
+Lean may touch:
+
+```js
+config.plugin.CheckWithLean = {
+    memoryMB: 16384,    // memory per Lean command (Lean's -M); 0: no limit
+    threads: 0,         // threads per Lean command (Lean's -j); 0: as many as Lean wants
+    maxParallel: 2,     // Lean commands at a time on this server, over all checks and users; 0: no limit
+    sandbox: false      // true: each Lean command runs in bwrap (Linux only)
+};
+```
+
+These are the defaults. A server without the block gets them.
+
+- **`memoryMB`.** Lean stops a proof that needs more with *excessive memory consumption*, and the rule has no verdict:
+  neither *Holds* nor *Broken*. Raise it for large models (see the memory needed above). Lean counts its own memory
+  only, and a little loosely, so the operating system's limit of the server (for example systemd's `MemoryMax`)
+  stays the hard cap.
+  What Lean could not decide under the limit is not kept for later checks: after raising it, the next check decides.
+- **`threads`.** With `maxParallel`, this bounds the processor time Lean takes: at most `maxParallel` × `threads`
+  threads at a time.
+- **`maxParallel`.** A check waits for a free place, across WebGME's worker processes, and gives up after an hour.
+- **Time.** Each Lean command has a time limit of its own (2 to 15 minutes, by kind); at the limit its processes are
+  stopped and the rule has no verdict. It is not a setting.
+- **`sandbox`.** Lean can run programs while it reads a file. Generated files carry rules and model data as data, not as
+  Lean code, but a mistake there, or a theory file from the app, would run with the server's rights. With `sandbox:
+  true`, each Lean command of a check runs in [bubblewrap](https://github.com/containers/bubblewrap) (`apt install
+  bubblewrap`), with:
+  - no network;
+  - an empty environment: no keys or settings of the server;
+  - no files but the system's programs, the Lean version, the Lean project (read only) and the check's own folder.
+
+  A check whose sandbox cannot start reports an error and no verdict. Drafting rules from English is not sandboxed; it
+  uses the same memory, thread and place limits.
+
+What webgme-lean leaves to the operating system: a hard cap on memory, and on the number of processes. Lean's own limit
+counts its memory loosely, and inside the sandbox Lean could still start programs. Run the server as a service with
+both caps, for example with systemd:
+
+```ini
+[Service]
+MemoryMax=24G
+TasksMax=512
+```
+
+What a check leaves behind:
+- Each check's folder (`lean/Generated/runs/`) is removed when the check ends. A folder left by a server that stopped
+  mid-check is removed a day later.
+- The compiled types and rules kept for reuse (`lean/Generated/cache/`) are limited to the most recently used ones.
+- The run record of each check is saved in WebGME's blob storage, and stays there as long as WebGME keeps blobs.
 
 ## A studio made with webgme-cli
 
@@ -75,13 +130,13 @@ Restart the server. In a project, choose a model and the *ConstraintManager* tab
 - **Language model:** any OpenAI-compatible server, set with `LLM_BASE_URL`, `LLM_MODEL` and `LLM_API_KEY`. Checking does not use it. See [drafting.md](drafting.md).
 - **Evidence for each commit:** one more router in the configuration, with the projects to follow. It keeps its results
   on WebGME's MongoDB server, and works with login on or off. See [evidence-store.md](evidence-store.md).
-- **Theories for `always` rules:** put them in the app's `theories/` folder, or name a folder in `WEBGME_LEAN_THEORIES`. Their Lean
-  code runs with the server's rights, so only an administrator should add them. See [always.md](always.md).
+- **Theories for `always` rules:** put them in the app's `theories/` folder. Their Lean code runs with the server's rights, so
+  only an administrator should add them. See [always.md](always.md).
 
 ## What is tested
 
 `npm run test:install` installs the package into new folders, sets it up with the code on this page and checks the SignalFlow
 sample: a plain server with the oldest supported WebGME, the same with login turned on, and a webgme-cli 2.8.5 studio with the newest.
-It runs on every push, see [releasing.md](releasing.md). Two checks started together take turns and both come out right.
+It runs on every push, see [releasing.md](releasing.md). Checks started together run side by side and all come out right.
 
 Not tried: the evidence store from an installed package, Docker, Windows.

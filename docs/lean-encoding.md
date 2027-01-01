@@ -67,13 +67,9 @@ A field holds `some target` only when the target is inside the checked model: a 
   assurance case). So no META rule is made from them. A user who needs a pointer set writes it as a constraint,
   `forall r in ModelRef: r->Ref != null`.
 
-- **Target types.** A pointer whose target has a type the META does not allow is a META rule, reported as `c has its src pointing to an element of a type the META does not allow.` The rule looks the target up by id; a target outside the model is not known and passes:
-
-  ```lean
-  -- src of Connector points to a type the META allows.
-  def _Connector_src_target (m : Connector) (resolve : _NodeId → Option _Type) : Bool :=
-    (m._pointers.filter fun p => p.1 == "src").all fun p => match resolve p.2 with | some t => isA t .cConnectorEnd | none => true
-  ```
+- **Target types.** A pointer whose target has a type the META does not allow is found by the META check, which reports
+  it as WebGME does (`Illegal node "x" … as "src" target`); see [What the META rules mean](#what-the-meta-rules-mean).
+  No rule is generated for it. The typed field of such a pointer is `none`, as `_ptr_faithful_N` states.
 
   A set member of a type the set may not hold is not handled yet: the model does not compile, and every rule has no verdict.
 
@@ -492,4 +488,4 @@ before and after. Moving from 4.12.0 to 4.37.0 (December 2026), all tests passed
   its own time limit.
 
 Lean also names some errors now, as in `error(lean.invalidField):`, and `leanErrors` reads both forms. Constraint theorems still use no
-axioms. The META rule theorems, which used none under 4.12.0, now list Lean's three standard axioms, because of how the new version compiles `match`.
+axioms.

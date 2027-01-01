@@ -134,9 +134,7 @@ describe('CheckWithLean on the rules in the documentation', function () {
         var folder = fs.mkdtempSync(path.join(os.tmpdir(), 'webgme-lean-recheck-'));
         new AdmZip(Buffer.from(await zip.arrayBuffer())).extractAllTo(folder, true);
         var bundle = path.join(folder, 'recheck');
-        var env = Object.assign({}, process.env);
-        delete env.WEBGME_LEAN_DIR;
-        var first = spawnSync('bash', ['recheck.sh'], {cwd: bundle, env: env, encoding: 'utf8', timeout: 600000});
+        var first = spawnSync('bash', ['recheck.sh'], {cwd: bundle, encoding: 'utf8', timeout: 600000});
         var claims = fs.readFileSync(path.join(bundle, 'claims.tsv'), 'utf8').trim().split('\n');
         assert.strictEqual(first.status, 0, first.stdout + first.stderr);
         assert.match(first.stdout, new RegExp(claims.length + ' of ' + claims.length + ' claims rechecked'));
@@ -148,7 +146,7 @@ describe('CheckWithLean on the rules in the documentation', function () {
         var broken = verdict.match(/^theorem (\S+_broken) : .* := by decide \+kernel$/m);
         assert(broken, 'a broken rule in Verdict.lean');
         fs.writeFileSync(verdictFile, verdict.replace(broken[0], broken[0].replace(/by decide \+kernel$/, 'by sorry')));
-        var second = spawnSync('bash', ['recheck.sh'], {cwd: bundle, env: env, encoding: 'utf8', timeout: 600000});
+        var second = spawnSync('bash', ['recheck.sh'], {cwd: bundle, encoding: 'utf8', timeout: 600000});
         assert.strictEqual(second.status, 1, second.stdout + second.stderr);
         assert.match(second.stdout, new RegExp('NOT ACCEPTED +' + broken[1] + ' +\\(rests on sorryAx\\)'));
         fs.rmSync(folder, {recursive: true, force: true});

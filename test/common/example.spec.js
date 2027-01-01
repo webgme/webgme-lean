@@ -20,14 +20,7 @@ describe('examples/statechart', function () {
         var types = {};
         dsl.typeDefinitions.forEach(function (type) { types[type.name] = type; });
         var text = fs.readFileSync(path.join(folder, 'constraints.wgl'), 'utf8');
-        var saved = process.env.WEBGME_LEAN_THEORIES;
-        process.env.WEBGME_LEAN_THEORIES = path.join(__dirname, '../../theories');
-        var given = theories.forText(text, 'StateChart');
-        if (saved === undefined) {
-            delete process.env.WEBGME_LEAN_THEORIES;
-        } else {
-            process.env.WEBGME_LEAN_THEORIES = saved;
-        }
+        var given = theories.forText(text, 'StateChart', [path.join(__dirname, '../../theories')]);
         var program = leanCheck.buildProgram({domainSource: leanFix.generateLeanTypes(dsl), scopeType: 'StateChart', rootId: model.root,
             nodes: model.nodes, text: text, types: types, theories: given});
         var file = path.join(os.tmpdir(), 'webgme-lean-example-' + process.pid + '.lean');
