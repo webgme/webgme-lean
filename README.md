@@ -168,7 +168,6 @@ The rules are stored in the project, as the registry item `constraints` of its r
 | For | Read |
 | --- | --- |
 | Writing rules | [Tutorial](docs/constraint-tutorial.md), [naming](docs/naming.md), [rules about behavior](docs/always.md), [drafting](docs/drafting.md) |
-| Examples to copy from | [webgme-lean-scriptorium](https://github.com/webgme/webgme-lean-scriptorium): example projects with their rules, and rule templates to adapt |
 | Running a server | [Installing](docs/packaging.md), [evidence for each commit](docs/evidence-store.md), [changelog](CHANGELOG.md) |
 | Understanding the proofs | [Lean encoding](docs/lean-encoding.md), [rechecking a result](docs/rechecking.md), [checking the examples](docs/checking-examples.md), [incremental checking](docs/incremental-checking.md) |
 | Working on webgme-lean | [Releasing](docs/releasing.md), [an idea for checking model changes faster](docs/datalog-incrementality.md) |
