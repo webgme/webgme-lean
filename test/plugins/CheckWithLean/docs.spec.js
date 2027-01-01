@@ -11,6 +11,7 @@ describe('CheckWithLean on the rules in the documentation', function () {
         gmeConfig = testFixture.getGmeConfig(),
         guest = gmeConfig.authentication.guestAccount,
         root = path.join(__dirname, '../../..'),
+        checked = require('./record'),
         server;
 
     this.timeout(300000);
@@ -37,7 +38,8 @@ describe('CheckWithLean on the rules in the documentation', function () {
             method: 'POST',
             headers: {'Content-Type': 'application/json'},
             body: JSON.stringify({projectId: guest + '+Signals', branchName: 'master', activeNode: '/682825457',
-                pluginConfig: Object.assign({scope: 'Compound', text: 'constraintset Docs for Compound\n\n' + rules}, options)})
+                pluginConfig: Object.assign({scope: 'Compound', text: 'constraintset Docs for Compound\n\n' + rules,
+                    resultsMessage: true, recordFolder: true}, options)})
         });
         var result = await response.json();
         assert.strictEqual(response.status, 200, JSON.stringify(result));
@@ -49,13 +51,13 @@ describe('CheckWithLean on the rules in the documentation', function () {
             method: 'POST',
             headers: {'Content-Type': 'application/json'},
             body: JSON.stringify({projectId: guest + '+Signals', branchName: 'master', activeNode: '/682825457',
-                pluginConfig: Object.assign({scope: 'Compound', text: 'constraintset Docs for Compound\n\n' + rules}, options)})
+                pluginConfig: Object.assign({scope: 'Compound', text: 'constraintset Docs for Compound\n\n' + rules,
+                    resultsMessage: true}, options)})
         });
         var result = await response.json();
         var found = {};
         assert.strictEqual(response.status, 200, JSON.stringify(result));
-        var file = await fetch(server.getUrl() + '/rest/blob/view/' + result.artifacts[0] + '/results.json');
-        (await file.json()).constraints.forEach(function (rule) {
+        checked.results(result).constraints.forEach(function (rule) {
             found[rule.name] = rule.label + (/^Not a|^No v/.test(rule.label) ? ': ' + rule.detail : '');
         });
         return found;
@@ -97,8 +99,7 @@ describe('CheckWithLean on the rules in the documentation', function () {
             return block.replace(/```(constraints)?/g, '').replace(/^constraintset .*$/m, '');
         }).join('\n');
         var result = await run(rules);
-        var file = await fetch(server.getUrl() + '/rest/blob/view/' + result.artifacts[0] + '/evidence.json');
-        var evidence = await file.json();
+        var evidence = JSON.parse(checked.record(result)['evidence.json']);
         var translation = evidence.translation;
         var failed = translation.filter(function (item) { return item.status === 'failed'; });
         assert.deepStrictEqual(failed, []);
@@ -122,6 +123,8 @@ describe('CheckWithLean on the rules in the documentation', function () {
     // docs/rechecking.md: the run record, downloaded and unpacked anywhere, rechecks its claims with Lean alone, and a
     // proof changed to sorry is caught.
     it('gives a run record that anyone can recheck with Lean alone', async function () {
+        // A check, then Lake builds the recheck folder twice; on CI's machines that takes about as long as 300 s.
+        this.timeout(1200000);
         var os = require('os'),
             AdmZip = require('adm-zip'),
             spawnSync = require('child_process').spawnSync;
@@ -130,9 +133,10 @@ describe('CheckWithLean on the rules in the documentation', function () {
             return block.replace(/```(constraints)?/g, '').replace(/^constraintset .*$/m, '');
         }).join('\n');
         var result = await run(rules);
-        var zip = await fetch(server.getUrl() + '/rest/blob/download/' + result.artifacts[0]);
+        // As the evidence store gives it for download: zipped.
+        var zip = require('../../../src/evidence/zip').zip(checked.record(result));
         var folder = fs.mkdtempSync(path.join(os.tmpdir(), 'webgme-lean-recheck-'));
-        new AdmZip(Buffer.from(await zip.arrayBuffer())).extractAllTo(folder, true);
+        new AdmZip(zip).extractAllTo(folder, true);
         var bundle = path.join(folder, 'recheck');
         var first = spawnSync('bash', ['recheck.sh'], {cwd: bundle, encoding: 'utf8', timeout: 600000});
         var claims = fs.readFileSync(path.join(bundle, 'claims.tsv'), 'utf8').trim().split('\n');
@@ -160,7 +164,7 @@ describe('CheckWithLean on the rules in the documentation', function () {
             return block.replace(/```(constraints)?/g, '').replace(/^constraintset .*$/m, '');
         }).join('\n');
         var result = await run(rules, {compareReading: true, byMeaning: false});
-        var evidence = await (await fetch(server.getUrl() + '/rest/blob/view/' + result.artifacts[0] + '/evidence.json')).json();
+        var evidence = JSON.parse(checked.record(result)['evidence.json']);
         assert(evidence.reading && evidence.reading.nodes > 50, JSON.stringify(evidence.reading));
         // Before any rule: GUIDs, containers and bases of the nodes the check relies on, each claim proved in Lean.
         assert.deepStrictEqual(evidence.structure.map(function (rule) { return [rule.name, rule.verdict]; }),

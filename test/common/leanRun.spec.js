@@ -127,6 +127,17 @@ describe('leanRun: a folder for every run', function () {
         assert.strictEqual(files['Generated/Check.lean'], 'theorem t : 1 = 1 := rfl\n');
         assert.match(files['logs/01-Check.log'], /^command: lean Generated\/Check\.lean\nexit: stopped/);
     });
+
+    it('leaves a run record for the evidence store, which takes it once, by a name that stays in its folder', function () {
+        var record = {'evidence.json': '{}', 'recheck/recheck.sh': 'lake build\n'};
+        var name = leanRun.keepRecord(LEAN_DIR, record);
+        assert.match(name, /^record-/);
+        assert.deepStrictEqual(leanRun.takeRecord(LEAN_DIR, name), record);
+        assert.strictEqual(fs.existsSync(path.join(LEAN_DIR, 'Generated', 'records', name)), false);
+        assert.throws(function () { leanRun.takeRecord(LEAN_DIR, name); }, /not on this server/);
+        assert.throws(function () { leanRun.takeRecord(LEAN_DIR, '../runs'); }, /Not the name of a run record/);
+        assert.throws(function () { leanRun.keepRecord(LEAN_DIR, {'../out.txt': 'x'}); }, /outside its folder/);
+    });
 });
 
 describe('leanRun: the limits of a server (config.plugin.CheckWithLean)', function () {
@@ -146,11 +157,13 @@ describe('leanRun: the limits of a server (config.plugin.CheckWithLean)', functi
     });
 
     it('takes the settings over the defaults, and reads what is not a positive number as no limit', function () {
-        assert.deepStrictEqual(leanRun.settings(null), {memoryMB: 16384, threads: 0, maxParallel: 2, sandbox: false});
+        assert.deepStrictEqual(leanRun.settings(null),
+            {memoryMB: 16384, threads: 0, maxParallel: 2, sandbox: false, keepRunRecords: false});
         assert.deepStrictEqual(leanRun.settings({plugin: {CheckWithLean: {memoryMB: 4096, threads: 2, maxParallel: 0,
-            sandbox: true}}}), {memoryMB: 4096, threads: 2, maxParallel: 0, sandbox: true});
-        assert.deepStrictEqual(leanRun.settings({plugin: {CheckWithLean: {memoryMB: -1, threads: 'x', sandbox: 'yes'}}}),
-            {memoryMB: 0, threads: 0, maxParallel: 2, sandbox: false});
+            sandbox: true, keepRunRecords: true}}}),
+            {memoryMB: 4096, threads: 2, maxParallel: 0, sandbox: true, keepRunRecords: true});
+        assert.deepStrictEqual(leanRun.settings({plugin: {CheckWithLean: {memoryMB: -1, threads: 'x', sandbox: 'yes',
+            keepRunRecords: 1}}}), {memoryMB: 0, threads: 0, maxParallel: 2, sandbox: false, keepRunRecords: false});
         assert.deepStrictEqual(leanRun.limitArgs({memoryMB: 4096, threads: 2}), ['-M', '4096', '-j', '2']);
         assert.deepStrictEqual(leanRun.limitArgs({memoryMB: 0, threads: 0}), []);
     });

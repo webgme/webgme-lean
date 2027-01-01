@@ -3,6 +3,7 @@
 const path = require('path');
 const express = require('express');
 const ruleSets = require('../common/ruleSets');
+const {zip} = require('./zip');
 
 const COMMIT_HASH = /^#[0-9a-f]{40}$/;
 // How many commits the page lists, and how far back missed commits are looked for.
@@ -82,7 +83,9 @@ function createService(options) {
                 if (run.evidence.commitHash !== commitHash || run.evidence.inputHash !== inputHash) {
                     throw new Error('The run record is about another model version; the result was not stored.');
                 }
-                proof = Object.assign({_id: inputHash, artifact: run.artifact}, run.evidence);
+                // The record first: a proof in the store always has its record there.
+                await store.saveRecord(inputHash, run.files);
+                proof = Object.assign({_id: inputHash, record: true}, run.evidence);
                 await store.saveProof(proof);
             }
             const sources = ruleSets.bySource(proof);
@@ -259,8 +262,9 @@ function createService(options) {
         })).sort((a, b) => (a.node < b.node ? -1 : a.node > b.node ? 1 : 0)));
     }));
 
-    app.get('/api/proofs/:hash', handle(async (req, res) => {
-        const proof = await store.proof(req.params.hash);
+    // A proof, and its run record, only for a user who may read a followed project that has the result.
+    async function visibleProof(req, res) {
+        const proof = await store.proof(String(req.params.hash));
         const rows = proof ? await store.commitsWithProof(proof._id) : [];
         let visible = false;
         for (const projectId of new Set(rows.map(row => row.projectId))) {
@@ -268,10 +272,33 @@ function createService(options) {
         }
         if (!proof || !visible) {
             res.status(404).json({error: 'No such proof.'});
-            return;
+            return null;
         }
         proof.commits = [...new Set(rows.map(row => row.commitHash))];
-        res.json(proof);
+        return proof;
+    }
+
+    app.get('/api/proofs/:hash', handle(async (req, res) => {
+        const proof = await visibleProof(req, res);
+        if (proof) {
+            res.json(proof);
+        }
+    }));
+
+    // The run record as a zip: the Lean project as it ran, the claims and recheck/recheck.sh (docs/rechecking.md).
+    app.get('/api/proofs/:hash/record', handle(async (req, res) => {
+        const proof = await visibleProof(req, res);
+        const files = proof && await store.record(proof._id);
+        if (!proof) {
+            return;
+        }
+        if (!files) {
+            res.status(404).json({error: 'The store has no run record for this proof.'});
+            return;
+        }
+        res.set('Content-Type', 'application/zip');
+        res.set('Content-Disposition', 'attachment; filename="lean-check-' + proof._id.slice(0, 12) + '.zip"');
+        res.send(zip(files));
     }));
 
     app.post('/api/check', handle(async (req, res) => {

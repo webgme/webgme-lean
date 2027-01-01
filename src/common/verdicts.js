@@ -88,5 +88,33 @@
         }), []);
     }
 
-    return {label: label, ofEvidence: ofEvidence, ofInvalid: ofInvalid};
+    // What the ConstraintManager shows for each rule travels as one message of the plugin's result (the plugin's
+    // option resultsMessage), so that it needs no file in WebGME's blob storage.
+    var RESULTS_PREFIX = 'webgme-lean results: ';
+
+    /** The message text that carries `results` (the plugin's resultsOf). */
+    function resultsMessage(results) {
+        return RESULTS_PREFIX + JSON.stringify(results);
+    }
+
+    /** From a result's messages: {results (or null), messages: the others}. */
+    function readResultsMessage(messages) {
+        var results = null;
+        var rest = (messages || []).filter(function (message) {
+            var text = message && message.message;
+            if (typeof text === 'string' && text.indexOf(RESULTS_PREFIX) === 0) {
+                try {
+                    results = JSON.parse(text.slice(RESULTS_PREFIX.length));
+                } catch (err) {
+                    results = null;
+                }
+                return false;
+            }
+            return true;
+        });
+        return {results: results, messages: rest};
+    }
+
+    return {label: label, ofEvidence: ofEvidence, ofInvalid: ofInvalid, resultsMessage: resultsMessage,
+        readResultsMessage: readResultsMessage};
 }));

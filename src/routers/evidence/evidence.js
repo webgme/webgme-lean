@@ -21,8 +21,10 @@ const express = require('express');
 const {createClient} = require('../../evidence/webgme');
 const {createService} = require('../../evidence/service');
 const {openStore} = require('../../evidence/store');
+const leanRun = require('../../common/leanRun');
 
-const router = express.Router();
+// A new one for every server (initialize): a second server in the same process must not run the first one's handlers.
+let router = express.Router();
 const COMMIT_EVENT = 'COMMIT';  // webgme-engine's storage CONSTANTS.COMMIT
 const PROJECT = 'PROJECT';      // the authorizer's ENTITY_TYPES.PROJECT
 
@@ -44,6 +46,7 @@ function storeUri(gmeConfig, options) {
 }
 
 function initialize(middlewareOpts) {
+    router = module.exports.router = express.Router();
     opts = middlewareOpts;
     logger = middlewareOpts.logger.fork('evidence');
     router.use(middlewareOpts.ensureAuthenticated);
@@ -89,7 +92,9 @@ function start(callback) {
         store = opened;
         service = createService({
             store: store,
-            webgme: createClient('http://127.0.0.1:' + gmeConfig.server.port, headersFor),
+            // Checks run in WebGME's worker processes, on this machine, in the same Lean folder as found from here.
+            webgme: createClient('http://127.0.0.1:' + gmeConfig.server.port, headersFor, null,
+                name => leanRun.takeRecord(leanRun.leanDirectory(), name)),
             projects: options.projects || [],
             notify: options.notify,
             pageUrl: (gmeConfig.client.mountedPath || '') + '/' + gmeConfig.rest.components.evidence.mount + '/',

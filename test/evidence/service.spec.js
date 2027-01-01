@@ -12,7 +12,7 @@ function hash(digit) {
 
 // The store's interface, kept in memory, with two helpers for the tests.
 function memoryStore() {
-    var proofs = {}, rows = {};
+    var proofs = {}, rows = {}, records = {};
     function key(projectId, commitHash, checkId) {
         return [projectId, commitHash, checkId].join('|');
     }
@@ -21,6 +21,8 @@ function memoryStore() {
         row: function (commitHash, node) { return rows[key(PROJECT, commitHash, node || '/1')]; },
         proof: async function (id) { return proofs[id] || null; },
         saveProof: async function (proof) { proofs[proof._id] = proofs[proof._id] || proof; },
+        saveRecord: async function (id, files) { records[id] = records[id] || files; },
+        record: async function (id) { return records[id] || null; },
         evidence: async function () { return Object.values(rows); },
         commitsWithProof: async function (id) {
             return Object.values(rows).filter(function (row) { return row.inputHash === id; });
@@ -52,7 +54,7 @@ function fakeWebgme(inputs, overrides) {
         inputHash: async function (p, commitHash) { return inputs[commitHash]; },
         check: async function (p, commitHash) {
             runs.push(commitHash);
-            return {artifact: 'a', evidence: Object.assign({
+            return {files: {'evidence.json': '{}', 'recheck/recheck.sh': 'echo ' + commitHash + '\n'}, evidence: Object.assign({
                 commitHash: commitHash, inputHash: inputs[commitHash], status: 'passed',
                 theorems: [{name: 'Rule_holds', kind: 'constraint', status: 'proved'}]
             }, overrides)};
@@ -88,6 +90,11 @@ describe('evidence service', function () {
             await service.enqueue(PROJECT, hash(2));
         });
         assert.deepStrictEqual(webgme.runs, [hash(1)]);
+        // The run record is in the store, once for the input, and not in WebGME's blob storage.
+        assert.deepStrictEqual(await store.record('same'),
+            {'evidence.json': '{}', 'recheck/recheck.sh': 'echo ' + hash(1) + '\n'});
+        assert.strictEqual((await store.proof('same')).record, true);
+        assert.strictEqual((await store.proof('same')).artifact, undefined);
         assert.strictEqual(store.row(hash(1)).reused, false);
         assert.strictEqual(store.row(hash(2)).reused, true);
         assert.strictEqual(store.row(hash(2)).status, 'passed');
@@ -213,7 +220,7 @@ describe('evidence service', function () {
         webgme.inputHash = async function (p, commitHash, check) { return 'input of ' + check.node; };
         webgme.check = async function (p, commitHash, check) {
             webgme.runs.push(check.node + (check.constraintsOnly ? ' without META' : ''));
-            return {artifact: 'a', evidence: {commitHash: commitHash, inputHash: 'input of ' + check.node,
+            return {files: {}, evidence: {commitHash: commitHash, inputHash: 'input of ' + check.node,
                 status: check.node === '/2' ? 'failed' : 'passed',
                 librarySets: check.node === '/3' ? [] : [{library: 'Lib', rules: [{name: 'R', as: 'Lib__R'}]}],
                 theorems: check.node === '/3' ? [{name: 'Own_holds', kind: 'constraint', status: 'proved'}] : [
@@ -305,11 +312,14 @@ describe('evidence service', function () {
             var query = '?project=' + encodeURIComponent(PROJECT) + '&commit=' + encodeURIComponent(hash(1));
             assert.deepStrictEqual((await (await get('/api/projects', 'ann')).json()).projects, [PROJECT]);
             assert.deepStrictEqual((await (await get('/api/projects', 'eve')).json()).projects, []);
-            ['/api/commits' + query, '/api/commit' + query, '/api/proofs/one'].forEach(function (path) {
+            ['/api/commits' + query, '/api/commit' + query, '/api/proofs/one', '/api/proofs/one/record'].forEach(function (path) {
                 asked.push(get(path, 'ann').then(function (res) { assert.strictEqual(res.status, 200, 'ann ' + path); }));
                 asked.push(get(path, 'eve').then(function (res) { assert.strictEqual(res.status, 404, 'eve ' + path); }));
             });
             await Promise.all(asked);
+            var record = await get('/api/proofs/one/record', 'ann');
+            assert.strictEqual(record.headers.get('content-type'), 'application/zip');
+            assert.strictEqual(Buffer.from(await record.arrayBuffer()).readUInt32LE(0), 0x04034b50);
             assert.strictEqual((await check('eve')).status, 404);
             assert.strictEqual((await check('ann')).status, 202);
         } finally {

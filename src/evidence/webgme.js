@@ -4,8 +4,13 @@
 //
 // `headersFor(userId)` gives the headers that make a call on that user's behalf (a token WebGME made for them), so a
 // check sees exactly what that user may see. `as(userId)` gives a client that calls as that user.
+//
+// `takeRecord(name)` gives the run record that a check left on the server (leanRun.takeRecord), as {path: text}. The
+// record does not go through WebGME's blob storage: the evidence store keeps it in its own database.
 
-function createClient(baseUrl, headersFor, userId) {
+const RECORD_MESSAGE = /^Run record for the evidence store: (\S+)$/;
+
+function createClient(baseUrl, headersFor, userId, takeRecord) {
     async function headers(extra) {
         const own = headersFor && userId ? await headersFor(userId) : {};
         return Object.assign({}, own, extra);
@@ -27,7 +32,7 @@ function createClient(baseUrl, headersFor, userId) {
             encodeURIComponent(projectId.slice(split + 1));
     }
 
-    async function runCheck(projectId, commitHash, check, generateOnly, listTargets) {
+    async function runCheck(projectId, commitHash, check, generateOnly, listTargets, recordFolder) {
         const result = await request('/api/plugins/CheckWithLean/run', {
             method: 'POST',
             headers: {'Content-Type': 'application/json'},
@@ -39,7 +44,7 @@ function createClient(baseUrl, headersFor, userId) {
                 activeSelection: [],
                 pluginConfig: {
                     scope: check.scope, text: check.text, generateOnly: generateOnly, commitHash: commitHash,
-                    constraintsOnly: !!check.constraintsOnly, listTargets: !!listTargets
+                    constraintsOnly: !!check.constraintsOnly, listTargets: !!listTargets, recordFolder: !!recordFolder
                 }
             })
         });
@@ -51,7 +56,7 @@ function createClient(baseUrl, headersFor, userId) {
 
     return {
         // One message to the clients that have the project open (WebGME's POST .../notification).
-        as: user => createClient(baseUrl, headersFor, user),
+        as: user => createClient(baseUrl, headersFor, user, takeRecord),
         notify: async (projectId, message, url) => fetch(baseUrl + projectPath(projectId) + '/notification', {
             method: 'POST',
             headers: await headers({'Content-Type': 'application/json'}),
@@ -86,16 +91,19 @@ function createClient(baseUrl, headersFor, userId) {
             return match[1];
         },
 
-        // Run Lean, and return the evidence record together with the hash of the stored run record.
+        // Run Lean, and return the evidence record together with the whole run record ({path: text}).
         async check(projectId, commitHash, check) {
-            const result = await runCheck(projectId, commitHash, check, false);
-            const artifact = (result.artifacts || [])[0];
-            if (!artifact) {
-                throw new Error((result.messages || []).map(message => message.message).join('\n') ||
-                    'The run record was not saved.');
+            const result = await runCheck(projectId, commitHash, check, false, false, true);
+            const messages = (result.messages || []).map(message => message.message);
+            const named = messages.map(text => RECORD_MESSAGE.exec(text)).find(Boolean);
+            if (!named) {
+                throw new Error(messages.join('\n') || 'The check left no run record.');
             }
-            const evidence = await request('/rest/blob/view/' + artifact + '/evidence.json');
-            return {evidence: evidence, artifact: artifact};
+            const files = takeRecord(named[1]);
+            if (!files['evidence.json']) {
+                throw new Error(messages.join('\n') || 'The run record holds no evidence.');
+            }
+            return {evidence: JSON.parse(files['evidence.json']), files: files};
         }
     };
 }

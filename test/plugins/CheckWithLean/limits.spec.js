@@ -32,16 +32,11 @@ describe('CheckWithLean under the limits of a server', function () {
                 method: 'POST',
                 headers: {'Content-Type': 'application/json'},
                 body: JSON.stringify({projectId: guest + '+' + name, branchName: 'master', activeNode: '/682825457',
-                    pluginConfig: {scope: 'Compound', text: RULES}})
+                    pluginConfig: {scope: 'Compound', text: RULES, resultsMessage: true}})
             });
             var result = await response.json();
-            var labels = [];
-            if (result.artifacts && result.artifacts[0]) {
-                var file = await fetch(server.getUrl() + '/rest/blob/view/' + result.artifacts[0] + '/results.json');
-                if (file.ok) {
-                    labels = ((await file.json()).constraints || []).map(function (rule) { return rule.label; });
-                }
-            }
+            var results = require('./record').results(result);
+            var labels = (results && results.constraints || []).map(function (rule) { return rule.label; });
             return {labels: labels, text: JSON.stringify(result.messages || []) + ' ' + labels.join(' ')};
         } finally {
             await new Promise(function (resolve) { server.stop(resolve); });

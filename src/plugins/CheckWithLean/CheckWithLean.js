@@ -665,6 +665,9 @@ define([
         return lines.join('\n');
     }
 
+    // The message that names a run record left for the evidence store (leanRun.keepRecord).
+    var RECORD_MESSAGE = 'Run record for the evidence store: ';
+
     function saveRunRecord(plugin, files) {
         var artifact = plugin.blobClient.createArtifact('lean-check');
         return artifact.addFiles(files).then(function () {
@@ -678,9 +681,10 @@ define([
 
     /**
      * The end of a run's folder. When Lean failed (a command ended without an answer, or the plugin stopped with an
-     * error), what the run wrote for Lean and the log of every command are kept as a second artifact,
-     * lean-error-log, and the user is told. Then the folder is removed. If the artifact cannot be saved the folder
-     * stays, and the message says where; it is removed a day later.
+     * error), the user is told, and what the run wrote for Lean and the log of every command are kept: as a second
+     * artifact, lean-error-log, when the server keeps run records in WebGME's blob storage (keepRunRecords), else in
+     * the folder itself, which then stays on the server and is removed a day later. If the artifact cannot be saved
+     * the folder stays as well, and the message says where.
      */
     function closeRun(plugin, run, error) {
         var files;
@@ -690,6 +694,13 @@ define([
         }
         if (!error && !run.failed()) {
             run.end();
+            return Promise.resolve();
+        }
+        if (!leanRun.settings(plugin.gmeConfig).keepRunRecords) {
+            // Nothing goes into WebGME's blob storage. The run's folder stays on the server for a day, for whoever
+            // looks after it; the user is told that Lean did not finish.
+            plugin.createMessage(plugin.activeNode, 'Lean did not finish every step. What it was given and the log of ' +
+                'each command stay on the server for a day, in ' + run.dir + '.', 'warning');
             return Promise.resolve();
         }
         try {
@@ -1120,7 +1131,21 @@ define([
                             }
                         }));
                     }
-                    saveRunRecord(self, files).catch(function (saveErr) {
+                    if (config.resultsMessage) {
+                        self.createMessage(self.activeNode, verdicts.resultsMessage(results), 'debug');
+                    }
+                    if (config.recordFolder) {
+                        // For the evidence store, which keeps it in its own database (src/evidence).
+                        try {
+                            self.createMessage(self.activeNode, RECORD_MESSAGE + leanRun.keepRecord(leanDir, files), 'info');
+                        } catch (keepErr) {
+                            self.createMessage(self.activeNode, 'The run record could not be left for the evidence store: ' +
+                                (keepErr.message || keepErr), 'error');
+                        }
+                    }
+                    // In WebGME's blob storage only if the server says so: it keeps every file it is given.
+                    (leanRun.settings(self.gmeConfig).keepRunRecords ? saveRunRecord(self, files) : Promise.resolve())
+                    .catch(function (saveErr) {
                         self.logger.error('Could not save the Lean run record:', saveErr);
                         self.createMessage(
                             self.activeNode,
