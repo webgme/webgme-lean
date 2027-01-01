@@ -3,7 +3,7 @@
 In short: the [version number](#version-numbers) says whether verdicts, rules or the setup can differ; the
 [changelog](#the-changelog) says what changed, entry by entry, as the work is done; the [release notes](#release-notes) say
 it once more for somebody who decides whether to upgrade; and a release is [a checklist](#before-a-release) and then
-[six steps](#a-release).
+[five steps](#a-release).
 
 ## Version numbers
 
@@ -93,8 +93,6 @@ written once, for somebody who decides whether to upgrade. In this order:
 2. **The section of the changelog**, as it is.
 3. **To upgrade**, only if a user has to do something: the steps in order.
 4. **Checked with**: Node, the oldest and the newest WebGME of the install test, and Lean (`lean/lean-toolchain`).
-5. **Reference models**: which commit of nfm2027-bluerov was run (step 2 of a release) and what came out, as
-   `same verdicts as 0.1.0`, or the differences, each with the changelog entry that explains it.
 
 ```markdown
 Verdicts: unchanged.
@@ -103,8 +101,10 @@ Verdicts: unchanged.
 - ...
 
 **Checked with** Node 22 and 24, WebGME 2.50.0 and 2.53.0, Lean 4.37.0.
-**Reference models** nfm2027-bluerov at 064d621: same verdicts as 0.1.0.
 ```
+
+The release is about this package only. Results of projects that use it, such as a paper's models, are kept by those
+projects, which move to the new version when they choose to.
 
 ### What is kept from one release to the next
 
@@ -112,10 +112,10 @@ Verdicts: unchanged.
 | --- | --- | --- |
 | The tag `v0.2.0` | git | The source of the version |
 | The release notes | The GitHub release | Deciding on an upgrade |
-| `webgme-lean-0.2.0.tgz` | npm, and attached to the GitHub release | The file that passed the checks |
-| `results.md` of the reference models | Attached to the GitHub release | The next release compares its verdicts with this file |
+| `webgme-lean-0.2.0.tgz` | npm | The file that passed the checks |
 
-The last one is the baseline: "verdicts unchanged" in the next notes means unchanged from that file.
+"Verdicts unchanged" rests on the tests: every case of a verdict is in `test/common`, and a wrong verdict once found
+is added there ([A wrong verdict](#a-wrong-verdict)).
 
 ## Before a release
 
@@ -147,16 +147,12 @@ from the code in `packaging.md`, so the guide is tested with it.
 
 1. On a branch `release/0.2.0`: go through [Before a release](#before-a-release). Then `npm version 0.2.0 --no-git-tag-version`,
    and give the changelog section its number and date. Check with `node scripts/check-release.js v0.2.0`.
-2. Run the reference models against this branch: `node scripts/results.js` in nfm2027-bluerov, and compare
-   `out_results/results.md` with the file attached to the release before. Verdicts may differ only where the changelog says so.
-   By hand, as long as that repository is private.
-3. Merge into `main` when the checks are green.
-4. Publish a GitHub release with the tag `v0.2.0` and the [release notes](#release-notes) as its text, and attach
-   `results.md`. Mark trial versions as pre-release.
-5. When the workflow is done, a maintainer approves the package on npmjs.com under *Staged Packages*, or with
+2. Merge into `main` when the checks are green.
+3. Publish a GitHub release with the tag `v0.2.0` and the [release notes](#release-notes) as its text. Mark trial
+   versions as pre-release.
+4. When the workflow is done, a maintainer approves the package on npmjs.com under *Staged Packages*, or with
    `npm stage approve <id>`.
-6. `node test/install/run.js webgme-lean@0.2.0` tries what npm now serves. Attach the `.tgz` to the GitHub release, and
-   move the projects that use webgme-lean (nfm2027-bluerov) to the new version.
+5. `node test/install/run.js webgme-lean@0.2.0` tries what npm now serves.
 
 A published version is never replaced or removed. If it is bad, deprecate it and release a fix.
 
@@ -164,7 +160,7 @@ A published version is never replaced or removed. If it is bad, deprecate it and
 
 npm lets a workflow publish only after the package exists. So once, as an npm user with two-factor login:
 
-1. Steps 1 to 3 above, for 0.1.0. In step 1, also take the line **Not on npm yet** out of `packaging.md`;
+1. Steps 1 and 2 above, for 0.1.0. In step 1, also take the line **Not on npm yet** out of `packaging.md`;
    `check-release.js` asks for it.
 2. In a clean checkout of `main`:
 
