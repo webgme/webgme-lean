@@ -13,6 +13,11 @@ First release, to become 0.1.0.
 - The evidence store's notifications need WebGME 2.53 (webgme-engine 2.35); with older versions it runs without them.
 
 ### Added
+- The evidence store keeps each proof's run record (the Lean project as it ran, the claims and the recheck script) in
+  its own database, next to the proof: GridFS in MongoDB, or in memory. It gives it only to users who may read a
+  project with that result. Checks no longer write to WebGME's blob storage unless the server sets `keepRunRecords`,
+  which saves the run record, and the error log of a failed check, as artifacts as before. Proofs stored by an
+  earlier version keep their link to WebGME's blob storage.
 - Limits for a server, in WebGME's configuration under `config.plugin.CheckWithLean`: the memory and threads of each
   Lean command (Lean's `-M` and `-j`; 16 GB and Lean's own choice by default), and how many Lean commands run at a time,
   over all checks and WebGME's worker processes (2 by default). A proof that needs more memory ends without a verdict,

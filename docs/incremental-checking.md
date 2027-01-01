@@ -83,11 +83,12 @@ lean/Generated/
 Lean is started in that folder with `LEAN_PATH` set to `build`, then the library (`lean/.lake/build/lib/lean`). The
 modules are named `Generated.Domain` and so on in every run, and messages name files as `Generated/Check.lean`.
 
-When the check ends the folder is removed. When Lean failed, it is first saved as a second artifact of the plugin
-run, `lean-error-log.zip`, with the generated files and the logs, and the result has a warning that says so. Lean
-failed when a command ended without an answer: it ran into its time limit, crashed, or Lean was not found. A broken
-rule or a rule that Lean rejects is an answer, not a failure. The plugin stopping with an error counts too; the
-artifact then has `error.txt`. If the artifact cannot be saved, the folder stays for a day and the warning names it.
+When the check ends the folder is removed, unless Lean failed: then it stays on the server for a day, with the
+generated files and the logs, and the result has a warning that names it. Lean failed when a command ended without an
+answer: it ran into its time limit, crashed, or Lean was not found. A broken rule or a rule that Lean rejects is an
+answer, not a failure. The plugin stopping with an error counts too. When the server sets `keepRunRecords`, the folder
+is saved instead as a second artifact of the plugin run, `lean-error-log.zip` (with `error.txt` if the plugin stopped
+with an error), and then removed; if the artifact cannot be saved, the folder stays for a day as well.
 
 ## Several users
 
@@ -99,8 +100,8 @@ one, so a server with little memory needs a smaller number.
 
 ## Manual check
 
-A run record (`lean-check.zip`) has the three modules. In an empty folder with `Domain.lean`, `Constraints.lean` and
-`Check.lean` under `Generated/`, and with `lean/lean-toolchain` copied next to it:
+A run record (the zip from the evidence store) has the three modules. In an empty folder with `Domain.lean`,
+`Constraints.lean` and `Check.lean` under `Generated/`, and with `lean/lean-toolchain` copied next to it:
 
 ```sh
 mkdir -p build/Generated

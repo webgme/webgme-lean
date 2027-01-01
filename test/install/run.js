@@ -23,6 +23,7 @@ const os = require('os');
 const path = require('path');
 const {spawn, execFileSync} = require('child_process');
 const {chromium} = require('playwright');
+const verdicts = require('../../src/common/verdicts');
 
 const ROOT = path.join(__dirname, '../..');
 const CLI = 'webgme-cli@2.8.5';
@@ -135,7 +136,7 @@ async function start(folder, port) {
 async function checkRules(base, headers, owner, project, name, item) {
     const send = {method: 'POST', headers: Object.assign({'Content-Type': 'application/json'}, headers)};
     const body = {projectId: owner + '+' + project, branchName: 'master', activeNode: item.node, activeSelection: [], namespace: '',
-        pluginConfig: {scope: item.scope, text: item.text.join('\n')}};
+        pluginConfig: {scope: item.scope, text: item.text.join('\n'), resultsMessage: true}};
     const started = await fetch(base + '/api/plugins/CheckWithLean/execute', Object.assign({body: JSON.stringify(body)}, send));
     assert.equal(started.status, 200, name + ': the check did not start: ' + started.status);
     const {resultId} = await started.json();
@@ -145,16 +146,18 @@ async function checkRules(base, headers, owner, project, name, item) {
         answer = await (await fetch(base + '/api/plugins/CheckWithLean/results/' + resultId, {headers})).json();
     } while (answer.status === 'RUNNING');
     const result = answer.result || {};
-    assert((result.artifacts || []).length, name + ': no result: ' + JSON.stringify(result.error || result.messages || answer));
-    const file = await fetch(base + '/rest/blob/view/' + result.artifacts[0] + '/results.json', {headers});
+    // The results per rule come as one message, as the ConstraintManager gets them; nothing goes to the blob storage.
+    const results = verdicts.readResultsMessage(result.messages).results;
+    assert(results, name + ': no result: ' + JSON.stringify(result.error || result.messages || answer));
+    assert.deepEqual(result.artifacts || [], [], name + ': the check wrote to the blob storage');
     const found = {};
-    (await file.json()).constraints.forEach(rule => {
+    results.constraints.forEach(rule => {
         found[rule.name] = {label: rule.label, proved: rule.proved, brokenBy: rule.brokenBy.map(element => element.id)};
     });
     assert.deepEqual(found, item.rules, name + ': other results than expected, found ' + JSON.stringify(found, null, 1));
 }
 
-async function openTab(base, token, owner, project, node) {
+async function openTab(base, token, owner, project, node, scope) {
     const browser = await chromium.launch(process.env.BROWSER_CHANNEL ? {channel: process.env.BROWSER_CHANNEL} : {});
     try {
         const context = await browser.newContext({viewport: {width: 1500, height: 950}});
@@ -169,6 +172,22 @@ async function openTab(base, token, owner, project, node) {
             encodeURIComponent(node) + '&visualizer=LeanEditor');
         await page.waitForSelector('.lean-editor-monaco .monaco-editor .view-line', {timeout: 60000});
         assert.match(await page.textContent('.lean-editor-monaco .view-lines'), /constraintset/);
+        // Check a model from the ConstraintManager: the verdicts per rule come in the plugin's answer, and there is no
+        // run record to download, since the server keeps none in its blob storage.
+        // The concept the rules are about, in place of ROOT.
+        await page.click('a.lean-quiet-btn.dropdown-toggle');
+        await page.locator('.dropdown-menu a').filter({hasText: new RegExp('^\\s*' + scope + '\\s*$')}).first().click();
+        await page.click('a.lean-quiet-btn:has(.glyphicon-play)');
+        const choose = await page.waitForSelector('.modal select.form-control', {timeout: 30000}).catch(() => null);
+        if (choose) {
+            await choose.selectOption({index: 1});
+            await page.click('.modal button:has-text("Run Lean")');
+        }
+        await page.waitForSelector('.lean-nl-result .lean-result', {timeout: 300000}).catch(async err => {
+            const shown = await page.$$eval('.modal', modals => modals.map(modal => modal.innerText).join('\n---\n'));
+            throw new Error('No verdicts in the ConstraintManager. It shows:\n' + shown + '\n' + err.message);
+        });
+        assert.equal(await page.$('.lean-nl-result .lean-run-record'), null, 'a run record was offered');
         assert.deepEqual(failed, [], 'The page could not load everything');
     } finally {
         await browser.close();
@@ -205,7 +224,8 @@ auth.connect().then(() => auth.addUser('${USER}', 'tester@example.com', '${PASSW
         assert.equal(made.status, 204, 'The sample project was not created');
         // All at once: every check has a folder of its own on the server, so they run side by side.
         await Promise.all(Object.keys(expected).map(name => checkRules(base, headers, owner, 'Signals', name, expected[name])));
-        await openTab(base, token, owner, 'Signals', Object.values(expected)[0].node);
+        await openTab(base, token, owner, 'Signals', Object.values(expected)[0].node,
+            Object.values(expected)[0].scope);
         log('ok: ' + title + ', WebGME ' + version(folder, 'webgme') + ', webgme-lean ' + version(folder, 'webgme-lean'));
     } catch (err) {
         err.message = title + ': ' + err.message + '\nEnd of the server\'s output:\n' +

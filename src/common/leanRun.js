@@ -6,6 +6,8 @@
  *                                      Removed when the run ends.
  *   <lean>/Generated/cache/            what does not depend on the model, by the hash of what it was made from:
  *                                      compiled modules (.olean) and answers (.json). Any run may reuse it.
+ *   <lean>/Generated/records/<name>/   a run record left for the evidence store, which takes it into its own database
+ *                                      and removes the folder (keepRecord, takeRecord). Left over: removed after a day.
  *
  * Runs do not share a file that one of them writes, so they need not wait for each other. Only the library
  * (<lean>/WebGMELean, built by Lake into <lean>/.lake) is shared, and it is built under a lock.
@@ -26,6 +28,9 @@
 
     var RUNS = 'runs';
     var CACHE = 'cache';
+    var RECORDS = 'records';
+    // The name of a record's folder, so that a name from a message can never lead out of the records folder.
+    var RECORD_NAME = /^record-[A-Za-z0-9_-]+$/;
     // A run that is this old was left behind by a process that is gone: no command may take that long.
     var STALE_MS = 24 * 60 * 60 * 1000;
     // How many files of a kind the cache keeps; the ones used longest ago go first. The types of a language are
@@ -90,7 +95,7 @@
     }
 
     // What a server without settings gets. 16 GB: a safety argument of 9,500 elements needs 12 GB.
-    var DEFAULTS = {memoryMB: 16384, threads: 0, maxParallel: 2, sandbox: false};
+    var DEFAULTS = {memoryMB: 16384, threads: 0, maxParallel: 2, sandbox: false, keepRunRecords: false};
     var SLOT_WAIT_MS = 60 * 60 * 1000;
 
     /**
@@ -99,6 +104,8 @@
      *   threads      Lean's threads, per command (-j); 0: as many as Lean wants
      *   maxParallel  Lean commands at a time on this server, over all checks; 0: no limit
      *   sandbox      run each command in bwrap (Linux): no network, an empty environment, only Lean's files
+     *   keepRunRecords  also save each check's run record (and the error log of a failed one) in WebGME's blob
+     *                storage, for download from the check's results; off: nothing is written there
      */
     function settings(gmeConfig) {
         var own = (gmeConfig && gmeConfig.plugin && gmeConfig.plugin.CheckWithLean) || {};
@@ -107,6 +114,7 @@
             result[key] = own[key] === undefined || own[key] === null ? DEFAULTS[key] : own[key];
         });
         result.sandbox = result.sandbox === true;
+        result.keepRunRecords = result.keepRunRecords === true;
         ['memoryMB', 'threads', 'maxParallel'].forEach(function (key) {
             var value = Number(result[key]);
             result[key] = isFinite(value) && value > 0 ? Math.floor(value) : 0;
@@ -349,6 +357,71 @@
         });
     }
 
+    // Writes {path: text} under `folder`, making the folders the paths name.
+    function writeFiles(folder, files) {
+        Object.keys(files).forEach(function (name) {
+            var file = path.resolve(folder, name);
+            if (file.indexOf(path.resolve(folder) + path.sep) !== 0) {
+                throw new Error('A file of the run record is outside its folder: ' + name);
+            }
+            fs.mkdirSync(path.dirname(file), {recursive: true});
+            fs.writeFileSync(file, files[name]);
+        });
+    }
+
+    // Reads every file under `folder` as {path: text}, the paths with forward slashes.
+    function readFiles(folder) {
+        var out = {};
+        (function walk(relative) {
+            fs.readdirSync(path.join(folder, relative), {withFileTypes: true}).forEach(function (entry) {
+                var name = relative ? relative + '/' + entry.name : entry.name;
+                if (entry.isDirectory()) {
+                    walk(name);
+                } else if (entry.isFile()) {
+                    out[name] = fs.readFileSync(path.join(folder, name), 'utf8');
+                }
+            });
+        }(''));
+        return out;
+    }
+
+    /**
+     * Leaves a run record ({path: text}) for the evidence store, in <lean>/Generated/records/<name>, and returns the
+     * name. The plugin runs in one of WebGME's worker processes and the evidence store in the server, on the same
+     * machine: the folder is how the record goes from one to the other without WebGME's blob storage.
+     */
+    function keepRecord(leanDir, files) {
+        var folder = path.join(leanDir, 'Generated', RECORDS);
+        var dir;
+        fs.mkdirSync(folder, {recursive: true});
+        removeStaleRuns(folder);
+        dir = fs.mkdtempSync(path.join(folder, 'record-'));
+        try {
+            writeFiles(dir, files);
+        } catch (err) {
+            fs.rmSync(dir, {recursive: true, force: true});
+            throw err;
+        }
+        return path.basename(dir);
+    }
+
+    /** The run record that keepRecord left under `name`, as {path: text}; its folder is removed. */
+    function takeRecord(leanDir, name) {
+        var dir;
+        var files;
+        if (!RECORD_NAME.test(String(name || ''))) {
+            throw new Error('Not the name of a run record: ' + name);
+        }
+        dir = path.join(leanDir, 'Generated', RECORDS, name);
+        if (!fs.existsSync(dir)) {
+            throw new Error('The run record ' + name + ' is not on this server. The check ran in another Lean folder ' +
+                'than the evidence store looks in (' + leanDir + ').');
+        }
+        files = readFiles(dir);
+        fs.rmSync(dir, {recursive: true, force: true});
+        return files;
+    }
+
     /**
      * The options that the package gives its modules (leanOptions in lakefile.lean), as Lean's arguments. Lake
      * passes them when it builds; a module that a run compiles as part of the package is given the same.
@@ -524,6 +597,8 @@
         buildLibrary: buildLibrary,
         cached: cached,
         keep: keep,
+        keepRecord: keepRecord,
+        takeRecord: takeRecord,
         startRun: startRun
     };
 }));

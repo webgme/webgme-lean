@@ -12,14 +12,16 @@ define([
     'js/Utils/GMEConcepts',
     'js/NodePropertyNames',
     'webgme-lean/constraintCheck',
-    'webgme-lean/metaLean'
+    'webgme-lean/metaLean',
+    'webgme-lean/verdicts'
 ], function (
     BlobClient,
     CONSTANTS,
     GMEConcepts,
     nodePropertyNames,
     constraintCheck,
-    metaLean
+    metaLean,
+    verdicts
 ) {
     'use strict';
 
@@ -526,15 +528,18 @@ define([
         }).then(function () {
             return new Promise(function (resolve) {
                 var context = self._client.getCurrentPluginContext('CheckWithLean', nodeId, []);
-                context.pluginConfig = {text: text, scope: scope};
+                // The results per rule come back as one message, not as a file (verdicts.resultsMessage).
+                context.pluginConfig = {text: text, scope: scope, resultsMessage: true};
                 self._client.runServerPlugin('CheckWithLean', context, function (err, result) {
-                    var messages = result && result.messages || [];
+                    var read = verdicts.readResultsMessage(result && result.messages);
+                    var messages = read.messages;
                     var infos = messages.filter(function (message) {
                         return (message.severity || 'info') === 'info';
                     });
                     if (err) {
                         resolve({
                             error: err.message || String(err),
+                            results: read.results,
                             messages: messages,
                             artifacts: result && result.artifacts || [],
                             successText: 'Lean accepted the model.'
@@ -543,6 +548,7 @@ define([
                     }
                     resolve({
                         error: '',
+                        results: read.results,
                         messages: messages,
                         artifacts: result && result.artifacts || [],
                         successText: infos.map(function (message) {
@@ -556,10 +562,11 @@ define([
         });
     };
 
-    // The results per rule are in the run record. Without them the messages are shown.
+    // The results per rule came as a message. A plugin from before that has them only in the run record, when the
+    // server keeps run records in WebGME's blob storage. Without them the messages are shown.
     LeanEditorControl.prototype._readResults = function (result) {
         var hash = (result.artifacts || [])[0];
-        if (!hash) {
+        if (result.results || !hash) {
             return result;
         }
         return new BlobClient({logger: this._logger.fork('BlobClient')}).getObject(hash, undefined, 'results.json')

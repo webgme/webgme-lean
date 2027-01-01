@@ -34,11 +34,17 @@ Every commit is checked. Commits wait in a queue and are handled one at a time, 
 
 | Collection | One document per | Holds |
 | --- | --- | --- |
-| `proofs` | input hash | Every theorem with its result, the Lean version, the time taken, the first commit, and the id of the run record (all Lean files) in WebGME's blob storage |
+| `proofs` | input hash | Every theorem with its result, the Lean version, the time taken, and the first commit |
+| `records` (GridFS) | input hash | The run record: the Lean project as it ran, the claimed theorems and the script that rechecks them ([rechecking.md](rechecking.md)), gzipped |
 | `evidence` | commit and checked element | Status, the input hash, whether an earlier result was reused, and the result per source |
 | `evidence` | commit (`checkId` `*`) | The commit's status, how many elements were checked and reused, and per source: status, on how many elements broken, of how many |
 
-The run record contains the same data as `evidence.json`, so it can be read without the database.
+The run record contains the same data as `evidence.json`, so it can be read without the database. It is kept here,
+next to its proof, and not in WebGME's blob storage: the store holds all of a result, and removing a proof's documents
+removes all of it. With `mongoUri: 'memory'` the records are kept in memory too.
+
+A check hands its run record to the store through a folder on the server (`lean/Generated/records/`), which the store
+empties as it reads it; so the store must run in the WebGME server that runs the checks (it does, as a router).
 
 For a failed constraint the record also lists the elements that break it (`brokenBy`): the elements
 of a `forall` for which the condition is false, or the elements of a `unique` that share a value. Lean
@@ -110,8 +116,8 @@ runs on without it and the page says so. nfm2027-bluerov's `config/config.eviden
   followed project and queues those without evidence. Older ones can be checked from the API.
 - With several WebGME servers behind one address, each hears only the commits made through it; run the store on one
   of them only if all commits go through it.
-- Run records are kept in WebGME's blob storage, which any logged-in user can read by hash; the page links to them
-  only for projects the user may read.
+- A run record is given only to users who may read a followed project that has its result, as the proof is
+  (`GET /api/proofs/<input hash>/record`).
 - Results are only as trustworthy as the database: nothing is signed. Anyone can recheck one with Lean alone:
   *Download for rechecking* on the page gives its run record, whose `recheck/` folder rebuilds the Lean project
   and checks every claimed theorem ([rechecking.md](rechecking.md)).

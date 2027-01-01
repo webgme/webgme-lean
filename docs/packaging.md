@@ -31,14 +31,15 @@ Users need nothing but the browser.
 ## Limits and the sandbox
 
 Every check runs Lean on the server. Four settings, in WebGME's configuration, bound what one check may take and what
-Lean may touch:
+Lean may touch; a fifth says whether checks write to WebGME's blob storage:
 
 ```js
 config.plugin.CheckWithLean = {
     memoryMB: 16384,    // memory per Lean command (Lean's -M); 0: no limit
     threads: 0,         // threads per Lean command (Lean's -j); 0: as many as Lean wants
     maxParallel: 2,     // Lean commands at a time on this server, over all checks and users; 0: no limit
-    sandbox: false      // true: each Lean command runs in bwrap (Linux only)
+    sandbox: false,     // true: each Lean command runs in bwrap (Linux only)
+    keepRunRecords: false  // true: each check also saves its run record in WebGME's blob storage
 };
 ```
 
@@ -64,6 +65,12 @@ These are the defaults. A server without the block gets them.
 
   A check whose sandbox cannot start reports an error and no verdict. Drafting rules from English is not sandboxed; it
   uses the same memory, thread and place limits.
+- **`keepRunRecords`.** Off, a check writes nothing to WebGME's blob storage: the ConstraintManager gets its results in
+  the plugin's answer, and the evidence store keeps each run record in its own database
+  ([evidence-store.md](evidence-store.md#what-is-stored)). On, each check also saves its run record (`lean-check.zip`),
+  and the error log of a failed one (`lean-error-log.zip`), as artifacts of the plugin run, to download from the
+  ConstraintManager or the results dialog. WebGME never removes blobs, so these stay until someone clears its blob
+  storage.
 
 What webgme-lean leaves to the operating system: a hard cap on memory, and on the number of processes. Lean's own limit
 counts its memory loosely, and inside the sandbox Lean could still start programs. Run the server as a service with
@@ -79,7 +86,11 @@ What a check leaves behind:
 - Each check's folder (`lean/Generated/runs/`) is removed when the check ends. A folder left by a server that stopped
   mid-check is removed a day later.
 - The compiled types and rules kept for reuse (`lean/Generated/cache/`) are limited to the most recently used ones.
-- The run record of each check is saved in WebGME's blob storage, and stays there as long as WebGME keeps blobs.
+- A check's run record is written nowhere unless asked for. The evidence store keeps one per Lean input, in its own
+  database, for as long as it keeps the proof. With `keepRunRecords`, every check also saves one in WebGME's blob
+  storage, which WebGME does not clean up.
+- When Lean did not finish, the check's folder, with what Lean was given and the log of each command, stays for a day,
+  and the check's warning names it.
 
 ## A studio made with webgme-cli
 
