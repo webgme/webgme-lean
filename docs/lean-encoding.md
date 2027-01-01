@@ -295,7 +295,7 @@ Limits:
 
 The proposition `X` is generated from the rule, so a mistake of the generator could make Lean check something else
 than what the rule says. The translation check closes that gap one rule at a time
-([research/translation-check/plan.md](../research/translation-check/plan.md)). For each rule, the generator also writes:
+([research/translation-check/plan.md](https://github.com/webgme/webgme-lean/blob/main/research/translation-check/plan.md)). For each rule, the generator also writes:
 
 - `X_rule : WebGMELean.Rules.Rule`, the rule as data, made from the parsed rule alone. What it means is
   `WebGMELean.Rules.Holds`, defined once in `lean/WebGMELean/Rules.lean` over a raw model in WebGME's own terms.

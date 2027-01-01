@@ -1,5 +1,6 @@
 # webgme-lean
 
+<!-- site:start -->
 **Write rules about the models of any WebGME language, and let [Lean 4](https://lean-lang.org/) prove whether they hold.**
 
 A WebGME metamodel says which elements a model may contain and how they connect. Many rules do not fit in it: *every input gets a
@@ -64,6 +65,8 @@ check covers, the parser and the generator need not be trusted.
 [What is still trusted](docs/lean-encoding.md#is-the-generated-lean-what-the-rule-says) has the whole list. Every run record
 has the Lean files and a script, so anyone can [recheck it with Lean alone](docs/rechecking.md).
 
+<!-- site:end -->
+
 ### Optional parts
 
 | Part | What it adds |
@@ -105,7 +108,7 @@ npm start
 The result is the picture above. The first check also downloads Lean, which takes a few minutes. Projects are kept in memory and are
 gone when the server stops.
 
-**To add it to your own WebGME server or studio**, see [Installing](docs/packaging.md).
+**To add it to your own WebGME server or studio**, follow the [tutorial](docs/tutorial.md), or see [Installing](docs/packaging.md).
 
 ## Writing rules
 
@@ -168,7 +171,7 @@ The rules are stored in the project, as the registry item `constraints` of its r
 | For | Read |
 | --- | --- |
 | Writing rules | [Tutorial](docs/constraint-tutorial.md), [naming](docs/naming.md), [rules about behavior](docs/always.md), [drafting](docs/drafting.md) |
-| Running a server | [Installing](docs/packaging.md), [evidence for each commit](docs/evidence-store.md), [changelog](CHANGELOG.md) |
+| Running a server | [Tutorial: add webgme-lean to your studio](docs/tutorial.md), [installing](docs/packaging.md), [evidence for each commit](docs/evidence-store.md), [changelog](CHANGELOG.md) |
 | Understanding the proofs | [Lean encoding](docs/lean-encoding.md), [rechecking a result](docs/rechecking.md), [checking the examples](docs/checking-examples.md), [incremental checking](docs/incremental-checking.md) |
 | Working on webgme-lean | [Releasing](docs/releasing.md), [an idea for checking model changes faster](docs/datalog-incrementality.md) |
 

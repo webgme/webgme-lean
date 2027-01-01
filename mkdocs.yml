@@ -1,0 +1,53 @@
+site_name: webgme-lean
+site_description: Rules about the models of any WebGME language, proved by Lean 4
+repo_url: https://github.com/webgme/webgme-lean
+edit_uri: edit/main/docs/
+strict: true
+
+theme:
+  name: material
+  features:
+    - content.code.copy
+    - navigation.sections
+
+markdown_extensions:
+  - admonition
+  - attr_list
+  - tables
+  - toc:
+      permalink: true
+  - pymdownx.superfences:
+      custom_fences:
+        - name: mermaid
+          class: mermaid
+          format: !!python/name:pymdownx.superfences.fence_code_format
+
+plugins:
+  - search
+  - include-markdown
+
+nav:
+  - Home: index.md
+  - Tutorial: tutorial.md
+  - Guides:
+      - Writing rules: constraint-tutorial.md
+      - Rules about behavior: always.md
+      - Rules from libraries: libraries.md
+      - Evidence for each commit: evidence-store.md
+      - Drafting rules from English: drafting.md
+      - Rechecking a result: rechecking.md
+  - Reference:
+      - Installing: packaging.md
+      - Names: naming.md
+      - Lean encoding: lean-encoding.md
+      - Incremental checking: incremental-checking.md
+      - Lean examples: checking-examples.md
+  - Working on webgme-lean:
+      - Releasing: releasing.md
+      - Checking model changes faster: datalog-incrementality.md
+
+validation:
+  anchors: warn
+  omitted_files: warn
+  absolute_links: warn
+  unrecognized_links: warn
