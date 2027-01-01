@@ -29,11 +29,6 @@
         "src": "src/routers/leanllm",
         "mount": "leanllm"
       }
-    },
-    "seeds": {
-      "StateChart": {
-        "src": "src/seeds/StateChart"
-      }
     }
   },
   "dependencies": {

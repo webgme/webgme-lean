@@ -7,7 +7,6 @@ var config = require('webgme/config/config.default'),
 
 // The paths can be loaded from the webgme-setup.json
 config.plugin.basePaths.push(__dirname + '/../src/plugins');
-config.seedProjects.basePaths.push(__dirname + '/../src/seeds/StateChart');
 
 config.rest.components['leanllm'] = {
     src: __dirname + '/../src/routers/leanllm/leanllm.js',
