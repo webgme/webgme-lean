@@ -66,10 +66,10 @@ person who installs it.
 
 ## Example
 
-`experiments/integration` in nfm2027-bluerov gives the rules for ALC models to the libraries they belong to:
+Rules for ALC models can be given to the libraries they belong to:
 - SEAM gets the safety argument of one GSN model and the requirements;
 - ALC_EP_Meta, which integrates SEAM, gets the safety argument across GSN models, the GSN ids, and the coverage between
   hazards, barriers, functions and requirements.
 
-It checks BlueROV2 with the rules from the libraries and with the same rules as the project's own, and finds the same
-verdicts, proofs and translation checks.
+Checked this way, and with the same rules as the project's own, ALC's BlueROV2 project gets the same verdicts, proofs and
+translation checks.

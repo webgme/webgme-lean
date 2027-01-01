@@ -249,7 +249,7 @@ theorem Covered.without_iff (covered : Covered items providers covers) (q) (a_in
 Removing a provider leaves uncovered exactly what it alone covers. `Covered.of_or` does the same for a
 rule with providers of two concepts. A constraint is a definition over any `checked` value of the scope
 concept, so a consequence can be stated and proved for all of them, without a model. The common ones are
-generated ([below](#for-every-model)). For others, see `theorems/coverage.lean` in nfm2027-bluerov.
+generated ([below](#for-every-model)).
 
 ## For every model
 
@@ -368,7 +368,7 @@ start would reach every later step alike, and the steps above would agree with e
 So the plugin keeps copies of the text and of the nodes it read, and compares them with the generated files before Lean is
 run (`givenDiffers`): `_ruleText` must be the text, and the raw model must be what the nodes give (with Constraints only,
 the nodes the rules read). If not, no verdict is given. This found nothing on our models; it was added after two planted
-mistakes of that kind (X01, X02 in nfm2027-bluerov's `experiments/generator-mistakes`) went unnoticed.
+mistakes of that kind (the rule text changed, and a node dropped, before generation) went unnoticed.
 
 What is still trusted: WebGME's export and storage format, as the second reader reads it (a test, not a proof), the
 containers, bases and kinds of nodes that the structure check is given, that
@@ -412,8 +412,8 @@ theorems of `evidence.json`, `proved` (no violation) or `failed` with the violat
 folder. The generator writes no META rules.
 
 `test/plugins/CheckWithLean/meta.spec.js` builds a project with every kind of rule and a model that breaks each, and
-compares with WebGME's check element by element; nfm2027-bluerov's `check-seeds` does the same on every example. Both
-agree.
+compares with WebGME's check element by element, and they agree. The same comparison on the example projects of larger
+languages agrees too.
 
 ## Checking constraints only
 
@@ -425,8 +425,8 @@ unchanged, so an earlier result is reused.
 
 What is left out is chosen by the generator, and Lean does not check that choice. It is part of what is
 trusted, like the node values themselves. Rules that read `.children` are refused in this mode. The tests
-check the choice by verdicts: the tutorial rules (`test/plugins/CheckWithLean/docs.spec.js`), and in the paper's
-case studies the models small enough to check whole, give the same verdicts with and without it.
+check the choice by verdicts: the tutorial rules (`test/plugins/CheckWithLean/docs.spec.js`), and, in larger
+case studies, the models small enough to check whole, give the same verdicts with and without it.
 
 ## What a result says
 

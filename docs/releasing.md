@@ -35,7 +35,7 @@ functions of `src/common`, and anything from a language model.
 | Anything else | Patch | A crash, a message, speed, a dependency, documentation |
 
 `npm install webgme-lean` writes `^0.1.0`, which accepts 0.1.1 but not 0.2.0. So nobody gets different verdicts without
-choosing to. A paper or a safety case should name one exact version, such as `0.1.0`.
+choosing to. Anything that reports results, such as a safety case, should name one exact version, such as `0.1.0`.
 
 ### From 1.0
 
@@ -103,7 +103,7 @@ Verdicts: unchanged.
 **Checked with** Node 22 and 24, WebGME 2.50.0 and 2.53.0, Lean 4.37.0.
 ```
 
-The release is about this package only. Results of projects that use it, such as a paper's models, are kept by those
+The release is about this package only. Results of projects that use it are kept by those
 projects, which move to the new version when they choose to.
 
 ### What is kept from one release to the next

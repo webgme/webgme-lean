@@ -95,7 +95,7 @@ config.rest.components.evidence = {
     src: path.join(lean, 'src/routers/evidence/evidence.js'),
     mount: 'evidence',
     options: {
-        projects: [{projectId: 'guest+BlueROVRules', constraintsOnly: ['Modeling']}],
+        projects: [{projectId: 'guest+MyProject', constraintsOnly: ['Modeling']}],
         // mongoUri: 'mongodb://127.0.0.1:27017/my_evidence',   // or 'memory'
         // notify: false
     }
@@ -108,7 +108,7 @@ config.rest.components.evidence = {
   after WebGME's with `_evidence` added. `'memory'` keeps them only until the server stops, for trying it out.
 
 Restart the server and open `/evidence`. If the store cannot start, for example because MongoDB is not reachable, WebGME
-runs on without it and the page says so. nfm2027-bluerov's `config/config.evidence.js` is an example.
+runs on without it and the page says so.
 
 ## Limits
 
