@@ -31,7 +31,8 @@ describe('evidence store', function () {
     });
 
     (process.env.MONGO_URL ? describe : describe.skip)('in MongoDB', function () {
-        var uri = String(process.env.MONGO_URL).replace(/\/[^/?]*(\?|$)/, '/webgme_lean_store_test$1');
+        // MONGO_URL names the server only, as for the router's test.
+        var uri = String(process.env.MONGO_URL).replace(/\/$/, '') + '/webgme_lean_store_test';
         before(async function () {
             var store = await openStore(uri);
             await store.dropForTests();

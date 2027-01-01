@@ -23,7 +23,8 @@ const {createService} = require('../../evidence/service');
 const {openStore} = require('../../evidence/store');
 const leanRun = require('../../common/leanRun');
 
-const router = express.Router();
+// A new one for every server (initialize): a second server in the same process must not run the first one's handlers.
+let router = express.Router();
 const COMMIT_EVENT = 'COMMIT';  // webgme-engine's storage CONSTANTS.COMMIT
 const PROJECT = 'PROJECT';      // the authorizer's ENTITY_TYPES.PROJECT
 
@@ -45,6 +46,7 @@ function storeUri(gmeConfig, options) {
 }
 
 function initialize(middlewareOpts) {
+    router = module.exports.router = express.Router();
     opts = middlewareOpts;
     logger = middlewareOpts.logger.fork('evidence');
     router.use(middlewareOpts.ensureAuthenticated);

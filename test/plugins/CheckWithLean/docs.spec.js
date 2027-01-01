@@ -123,6 +123,8 @@ describe('CheckWithLean on the rules in the documentation', function () {
     // docs/rechecking.md: the run record, downloaded and unpacked anywhere, rechecks its claims with Lean alone, and a
     // proof changed to sorry is caught.
     it('gives a run record that anyone can recheck with Lean alone', async function () {
+        // A check, then Lake builds the recheck folder twice; on CI's machines that takes about as long as 300 s.
+        this.timeout(1200000);
         var os = require('os'),
             AdmZip = require('adm-zip'),
             spawnSync = require('child_process').spawnSync;
