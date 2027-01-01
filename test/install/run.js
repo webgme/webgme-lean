@@ -225,11 +225,15 @@ async function main() {
         spec = path.resolve(spec);
     }
     const plain = plainServer(spec);
-    for (const file of ['LICENSE', 'THIRD-PARTY-NOTICES.txt', 'lean/lean-toolchain', 'lean/WebGMELean/Coverage.lean']) {
+    for (const file of ['LICENSE', 'THIRD-PARTY-NOTICES.txt', 'lean/lean-toolchain', 'lean/WebGMELean/Coverage.lean',
+        'src/plugins/CheckWithLean/CheckWithLean.js', 'src/routers/evidence/evidence.js', 'webgme-setup.json']) {
         assert(fs.existsSync(path.join(plain, 'node_modules/webgme-lean', file)), 'The package lacks ' + file);
     }
+    // What a WebGME server does not need stays in the repository.
+    for (const file of ['dist', 'docs', 'src/seeds', 'theories', 'examples', 'app.js']) {
+        assert(!fs.existsSync(path.join(plain, 'node_modules/webgme-lean', file)), 'The package holds ' + file);
+    }
     assert(!fs.existsSync(path.join(plain, 'node_modules/webgme-lean/node_modules/webgme')), 'A second copy of WebGME was installed');
-    run(plain, 'node', ['-e', 'if (typeof require("webgme-lean").parseConstraint !== "function") process.exit(1)']);
     await tryServer('plain server', plain, false);
     if (process.env.MONGO_URL) {
         await tryServer('plain server with login', plain, true);

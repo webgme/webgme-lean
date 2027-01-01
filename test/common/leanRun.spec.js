@@ -128,3 +128,87 @@ describe('leanRun: a folder for every run', function () {
         assert.match(files['logs/01-Check.log'], /^command: lean Generated\/Check\.lean\nexit: stopped/);
     });
 });
+
+describe('leanRun: the limits of a server (config.plugin.CheckWithLean)', function () {
+    this.timeout(300000);
+
+    var open = [];
+    var HAS_BWRAP = require('child_process').spawnSync('bwrap', ['--version']).status === 0;
+
+    function start(limits) {
+        var run = leanRun.startRun(LEAN_DIR, limits);
+        open.push(run);
+        return run;
+    }
+
+    afterEach(function () {
+        open.splice(0).forEach(function (run) { run.end(); });
+    });
+
+    it('takes the settings over the defaults, and reads what is not a positive number as no limit', function () {
+        assert.deepStrictEqual(leanRun.settings(null), {memoryMB: 16384, threads: 0, maxParallel: 2, sandbox: false});
+        assert.deepStrictEqual(leanRun.settings({plugin: {CheckWithLean: {memoryMB: 4096, threads: 2, maxParallel: 0,
+            sandbox: true}}}), {memoryMB: 4096, threads: 2, maxParallel: 0, sandbox: true});
+        assert.deepStrictEqual(leanRun.settings({plugin: {CheckWithLean: {memoryMB: -1, threads: 'x', sandbox: 'yes'}}}),
+            {memoryMB: 0, threads: 0, maxParallel: 2, sandbox: false});
+        assert.deepStrictEqual(leanRun.limitArgs({memoryMB: 4096, threads: 2}), ['-M', '4096', '-j', '2']);
+        assert.deepStrictEqual(leanRun.limitArgs({memoryMB: 0, threads: 0}), []);
+    });
+
+    it('runs one command at a time with one place, and frees a place whose owner is gone', async function () {
+        var slots = path.join(LEAN_DIR, 'Generated', 'slots');
+        var running = 0, most = 0;
+        function task() {
+            running += 1;
+            most = Math.max(most, running);
+            return new Promise(function (resolve) { setTimeout(resolve, 300); }).then(function () { running -= 1; });
+        }
+        fs.mkdirSync(slots, {recursive: true});
+        fs.writeFileSync(path.join(slots, '0'), '999999999');       // no such process
+        await Promise.all([leanRun.withSlot(LEAN_DIR, 1, task), leanRun.withSlot(LEAN_DIR, 1, task),
+            leanRun.withSlot(LEAN_DIR, 1, task)]);
+        assert.strictEqual(most, 1);
+        assert.strictEqual(fs.existsSync(path.join(slots, '0')), false);
+        running = 0; most = 0;
+        await Promise.all([leanRun.withSlot(LEAN_DIR, 0, task), leanRun.withSlot(LEAN_DIR, 0, task)]);
+        assert.strictEqual(most, 2);
+    });
+
+    it('stops Lean at the memory limit, with an error and not a proof', async function () {
+        var run = start({memoryMB: 300});
+        run.write('Check', 'def xs : List Nat := (List.range 3000).flatMap (fun i => List.range i)\n' +
+            'theorem t : xs.length = 4498500 := by decide +kernel\n');
+        var result = await run.lean('Check', {});
+        assert.strictEqual(result.code, 1);
+        assert.match(result.stdout, /excessive memory consumption/);
+        assert.match(result.command, /^lean -M 300 /);
+    });
+
+    (HAS_BWRAP ? it : it.skip)('in the sandbox, compiles as before, but Lean has no network, no files beside it and no settings', async function () {
+        var run = start({sandbox: true, memoryMB: 4096});
+        // A file beside the Lean project, as the server's settings would be: the sandbox must not show it.
+        var outside = path.join(LEAN_DIR, '..', 'package.json');
+        var probe = 'def probe : IO Unit := do\n' +
+            '  let net ← IO.Process.output {cmd := "/bin/sh", args := #["-c", "/usr/bin/getent hosts github.com || echo no-network"]}\n' +
+            '  IO.print net.stdout\n' +
+            '  IO.println (if (← System.FilePath.pathExists ' + JSON.stringify(outside) + ') then "file" else "no-file")\n' +
+            '  IO.println ((← IO.getEnv "LLM_API_KEY").getD "no-key")\n' +
+            '#eval probe\n';
+        process.env.LLM_API_KEY = 'secret-' + process.pid;
+        try {
+            run.write('Types', 'def one : Nat := 1\n');
+            var types = await run.lean('Types', {keep: true});
+            assert.strictEqual(types.code, 0, types.stdout + types.stderr);
+            run.write('Check', 'import Generated.Types\ntheorem t : one = 1 := rfl\n' + probe);
+            var result = await run.lean('Check', {});
+            assert.strictEqual(result.code, 0, result.stdout + result.stderr);
+            assert.match(result.stdout, /no-network/);
+            assert.ok(fs.existsSync(outside));
+            assert.match(result.stdout, /no-file/);
+            assert.match(result.stdout, /no-key/);
+            assert.doesNotMatch(result.stdout, /secret-/);
+        } finally {
+            delete process.env.LLM_API_KEY;
+        }
+    });
+});

@@ -9,6 +9,11 @@
  *
  * Runs do not share a file that one of them writes, so they need not wait for each other. Only the library
  * (<lean>/WebGMELean, built by Lake into <lean>/.lake) is shared, and it is built under a lock.
+ *
+ * Limits, from config.plugin.CheckWithLean in WebGME's configuration (settings()): the memory Lean may use and its
+ * threads (Lean's -M and -j), how many Lean commands run at a time on the server (slots in <lean>/Generated/slots,
+ * across WebGME's worker processes), and whether each command runs in a sandbox (bwrap, Linux): no network, an empty
+ * environment, and no files but the Lean toolchain, the Lean project (read only) and the run's own folder.
  */
 (function (root, factory) {
     if (typeof module === 'object' && module && module.exports) {
@@ -82,6 +87,131 @@
                 resolve({code: code, stdout: stdout, stderr: stderr, args: args});
             });
         });
+    }
+
+    // What a server without settings gets. 16 GB: a safety argument of 9,500 elements needs 12 GB.
+    var DEFAULTS = {memoryMB: 16384, threads: 0, maxParallel: 2, sandbox: false};
+    var SLOT_WAIT_MS = 60 * 60 * 1000;
+
+    /**
+     * The limits of this server: config.plugin.CheckWithLean of WebGME's configuration over the defaults.
+     *   memoryMB     the memory Lean may use, per command (Lean's -M); 0: no limit
+     *   threads      Lean's threads, per command (-j); 0: as many as Lean wants
+     *   maxParallel  Lean commands at a time on this server, over all checks; 0: no limit
+     *   sandbox      run each command in bwrap (Linux): no network, an empty environment, only Lean's files
+     */
+    function settings(gmeConfig) {
+        var own = (gmeConfig && gmeConfig.plugin && gmeConfig.plugin.CheckWithLean) || {};
+        var result = {};
+        Object.keys(DEFAULTS).forEach(function (key) {
+            result[key] = own[key] === undefined || own[key] === null ? DEFAULTS[key] : own[key];
+        });
+        result.sandbox = result.sandbox === true;
+        ['memoryMB', 'threads', 'maxParallel'].forEach(function (key) {
+            var value = Number(result[key]);
+            result[key] = isFinite(value) && value > 0 ? Math.floor(value) : 0;
+        });
+        return result;
+    }
+
+    // Lean's own limits, as its arguments.
+    function limitArgs(limits) {
+        var args = [];
+        if (limits && limits.memoryMB) {
+            args.push('-M', String(limits.memoryMB));
+        }
+        if (limits && limits.threads) {
+            args.push('-j', String(limits.threads));
+        }
+        return args;
+    }
+
+    /**
+     * Runs `task` when one of `max` slots of the Lean project is free: a file <lean>/Generated/slots/<i> that holds
+     * the process id of its owner. Slots work across WebGME's worker processes; a slot whose owner is gone is free.
+     */
+    function withSlot(leanDir, max, task) {
+        var folder = path.join(leanDir, 'Generated', 'slots');
+        var deadline = Date.now() + SLOT_WAIT_MS;
+        if (!max) {
+            return Promise.resolve().then(task);
+        }
+
+        function ownerIsGone(file) {
+            try {
+                process.kill(Number(fs.readFileSync(file, 'utf8')), 0);
+                return false;
+            } catch (err) {
+                return err.code === 'ESRCH' || err.code === 'ENOENT';
+            }
+        }
+
+        function acquire() {
+            var i, file;
+            fs.mkdirSync(folder, {recursive: true});
+            for (i = 0; i < max; i += 1) {
+                file = path.join(folder, String(i));
+                try {
+                    fs.writeFileSync(file, String(process.pid), {flag: 'wx'});
+                    return Promise.resolve(file);
+                } catch (err) {
+                    if (err.code !== 'EEXIST') {
+                        return Promise.reject(err);
+                    }
+                    if (ownerIsGone(file)) {
+                        fs.rmSync(file, {force: true});
+                        i -= 1;             // try the same slot again
+                    }
+                }
+            }
+            if (Date.now() > deadline) {
+                return Promise.reject(new Error('The server had no free place for Lean for an hour (maxParallel ' + max + ').'));
+            }
+            return new Promise(function (resolve) {
+                setTimeout(resolve, 250);
+            }).then(acquire);
+        }
+
+        return acquire().then(function (file) {
+            return Promise.resolve().then(task).finally(function () {
+                fs.rmSync(file, {force: true});
+            });
+        });
+    }
+
+    // The folder of the Lean version that <lean>/lean-toolchain names, asked of elan once per Lean project.
+    var prefixes = {};
+    function toolchainPrefix(leanDir) {
+        if (!prefixes[leanDir]) {
+            prefixes[leanDir] = runCommand(['lean', '--print-prefix'], leanDir, 600000).then(function (result) {
+                var prefix = result.code === 0 ? result.stdout.trim().split('\n').pop().trim() : '';
+                if (!prefix) {
+                    delete prefixes[leanDir];
+                }
+                return prefix;
+            });
+        }
+        return prefixes[leanDir];
+    }
+
+    /**
+     * `lean` with its arguments, as bwrap runs it: no network, no other processes to see, an empty environment but
+     * LEAN_PATH, and no files but the system's programs and libraries, the Lean version, the Lean project (read only)
+     * and the folder of the run (written). The user's home, the server's files and its settings are not there.
+     */
+    function sandboxed(prefix, leanDir, dir, args, env) {
+        var command = ['bwrap', '--unshare-all', '--die-with-parent', '--new-session', '--clearenv',
+            '--ro-bind', '/usr', '/usr'];
+        ['/bin', '/lib', '/lib64', '/lib32', '/etc/ld.so.cache'].forEach(function (system) {
+            command.push('--ro-bind-try', system, system);
+        });
+        command.push('--proc', '/proc', '--dev', '/dev', '--tmpfs', '/tmp',
+            '--ro-bind', prefix, prefix, '--ro-bind', leanDir, leanDir, '--bind', dir, dir, '--chdir', dir,
+            '--setenv', 'PATH', path.join(prefix, 'bin'), '--setenv', 'HOME', '/tmp');
+        Object.keys(env || {}).forEach(function (name) {
+            command.push('--setenv', name, env[name]);
+        });
+        return command.concat(['--', path.join(prefix, 'bin', 'lean')], args);
     }
 
     function sha256(text) {
@@ -251,7 +381,7 @@
      *   files()                             what the run wrote and its logs, as {path: text}, for an error log
      *   end()                               removes the folder
      */
-    function startRun(leanDir) {
+    function startRun(leanDir, limits) {
         var runs = path.join(leanDir, 'Generated', RUNS);
         var dir;
         var commands = [];
@@ -288,16 +418,37 @@
                 return fs.existsSync(compiled(name));
             },
             lean: function (name, options) {
-                var args = (options && options.asPackage ? packageOptions(leanDir) : []).concat(options && options.args || []);
+                var args = limitArgs(limits).concat(options && options.asPackage ? packageOptions(leanDir) : [],
+                    options && options.args || []);
                 var target = compiled(name);
+                var env = {
+                    LEAN_PATH: [path.join(dir, 'build'), path.join(leanDir, '.lake', 'build', 'lib', 'lean')].join(path.delimiter)
+                };
                 fs.rmSync(target, {force: true});
                 if (options && options.keep) {
                     args.push('-o', path.relative(dir, target));
                 }
                 args.push(source(name));
-                // Lean is started in the run's folder: elan finds the version in <lean>/lean-toolchain above it.
-                return runCommand(['lean'].concat(args), dir, options && options.timeoutMs, {
-                    LEAN_PATH: [path.join(dir, 'build'), path.join(leanDir, '.lake', 'build', 'lib', 'lean')].join(path.delimiter)
+                return withSlot(leanDir, limits && limits.maxParallel, function () {
+                    if (!(limits && limits.sandbox)) {
+                        // Lean is started in the run's folder: elan finds the version in <lean>/lean-toolchain above it.
+                        return runCommand(['lean'].concat(args), dir, options && options.timeoutMs, env);
+                    }
+                    return toolchainPrefix(leanDir).then(function (prefix) {
+                        if (!prefix) {
+                            return {code: 127, stdout: '', stderr: 'Lean was not found, so it was not started in the sandbox.'};
+                        }
+                        return runCommand(sandboxed(prefix, leanDir, dir, args, env), dir, options && options.timeoutMs, {})
+                            .then(function (result) {
+                                // bwrap says why it could not start Lean on stderr, and exits with 1, which from Lean
+                                // means "errors" (a broken rule). So that it never reads as a verdict: code 127.
+                                if (result.code === 127 || /^bwrap: /m.test(result.stderr)) {
+                                    result.code = 127;
+                                    result.stderr = 'The sandbox (bwrap) did not start Lean: ' + result.stderr;
+                                }
+                                return result;
+                            });
+                    });
                 }).then(function (result) {
                     result.command = 'lean ' + args.join(' ');
                     if (!ended) {
@@ -362,6 +513,10 @@
 
     return {
         leanDirectory: leanDirectory,
+        settings: settings,
+        limitArgs: limitArgs,
+        withSlot: withSlot,
+        sandboxed: sandboxed,
         runCommand: runCommand,
         sha256: sha256,
         withLock: withLock,

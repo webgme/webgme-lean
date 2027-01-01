@@ -20,6 +20,7 @@ const express = require('express');
 const nl = require('./nl-bundle');
 const leanCheck = require('../../common/leanCheck');
 const leanDraft = require('../../common/leanDraft');
+const leanRun = require('../../common/leanRun');
 const metaLanguage = require('../../common/metaLanguage');
 const constraintCheck = require('../../common/constraintCheck');
 
@@ -340,6 +341,7 @@ function initialize(middlewareOpts) {
     const logger = middlewareOpts.logger.fork('leanllm');
     const ensureAuthenticated = middlewareOpts.ensureAuthenticated;
     const settings = resolveLlm(middlewareOpts.gmeConfig);
+    leanDraft.configure(leanRun.settings(middlewareOpts.gmeConfig));
 
     logger.info('leanllm: backend=' + settings.backend +
         ' baseUrl=' + settings.baseUrl +

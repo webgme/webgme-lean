@@ -20,8 +20,8 @@ What the version number makes promises about:
 4. What is stored: rules in a project, `results.json`, `evidence.json` and the evidence database.
 5. What it needs: the versions of Node, WebGME and Lean.
 
-Everything else can change at any time: the text of generated Lean files, the looks of the editor, the functions exported by
-`dist/`, and anything from a language model.
+Everything else can change at any time: the text of generated Lean files, the looks of the editor, the
+functions of `src/common`, and anything from a language model.
 
 ### Before 1.0
 

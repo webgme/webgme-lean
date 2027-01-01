@@ -13,7 +13,17 @@ First release, to become 0.1.0.
 - The evidence store's notifications need WebGME 2.53 (webgme-engine 2.35); with older versions it runs without them.
 
 ### Added
-
+- Limits for a server, in WebGME's configuration under `config.plugin.CheckWithLean`: the memory and threads of each
+  Lean command (Lean's `-M` and `-j`; 16 GB and Lean's own choice by default), and how many Lean commands run at a time,
+  over all checks and WebGME's worker processes (2 by default). A proof that needs more memory ends without a verdict,
+  and what Lean could not decide under a limit is not kept for later checks, so raising the limit is enough.
+  See [packaging.md](docs/packaging.md#limits-and-the-sandbox).
+- `sandbox: true` runs each Lean command of a check in bubblewrap (Linux): no network, an empty environment, and no
+  files but the system's programs, the Lean version, the Lean project (read only) and the check's own folder.
+- The package holds only what a WebGME server needs: the plugins, the ConstraintManager, the routers for drafting and
+  the evidence store (off until configured), and the Lean library. The StateChart seed and its theory, the examples,
+  the documentation and the demo server stay in the repository, and there is no API for Node programs without WebGME
+  (`dist/`).
 - Rules over the concepts of any WebGME metamodel, checked on a model by Lean. *Holds* and *Broken* are both proved, and a broken
   rule names the elements at fault.
 - Rules that travel with libraries ([docs/libraries.md](docs/libraries.md)): CheckWithLean also checks the rule sets kept on

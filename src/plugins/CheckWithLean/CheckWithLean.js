@@ -229,6 +229,13 @@ define([
             })).join('\n'));
     }
 
+    // An answer worth keeping for later runs: Lean finished (0: all proved, 1: some not), and did not stop at a limit
+    // of the server (memory, time), which decides nothing. Kept, such an answer would outlive a raised limit.
+    function answerToKeep(lean) {
+        return (lean.code === 0 || lean.code === 1) &&
+            !leanCheck.stoppedAtLimit((lean.stderr || '') + '\n' + (lean.stdout || ''));
+    }
+
     // Builds the library modules that `source` imports, besides those named. Nothing to build is no command.
     function buildLibraryFor(run, source, named, timeoutMs) {
         var modules = libraryModules(source, named);
@@ -253,7 +260,7 @@ define([
             var log = (lean.stderr || '') + '\n' + (lean.stdout || '');
             var results = projectStructure.results(structure, log);
             var seconds = (Date.now() - began) / 1000;
-            if (lean.code === 0 || lean.code === 1) {
+            if (answerToKeep(lean)) {
                 leanRun.keep(leanDir, 'structure', key, {results: results, log: log, seconds: seconds});
             }
             return {results: results, log: log, reused: false, seconds: seconds};
@@ -368,8 +375,7 @@ define([
             return run.lean('General');
         }).then(function (lean) {
             var results = leanCheck.generalResults(program, lean.stdout);
-            // A time limit is not an answer to keep.
-            if (lean.code === 0 || lean.code === 1) {
+            if (answerToKeep(lean)) {
                 leanRun.keep(leanDir, 'general', key, {results: results});
             }
             return results;
@@ -396,7 +402,7 @@ define([
             return run.lean('Agree');
         }).then(function (lean) {
             var results = leanCheck.agreeResults(program, lean.stdout);
-            if (lean.code === 0 || lean.code === 1) {
+            if (answerToKeep(lean)) {
                 leanRun.keep(leanDir, 'agree', key, {results: results});
             }
             return results;
@@ -1277,7 +1283,7 @@ define([
 
                 compareReading().then(function (compared) {
                     reading = compared;
-                    run = leanRun.startRun(leanDir);
+                    run = leanRun.startRun(leanDir, leanRun.settings(self.gmeConfig));
                     library = libraryKey(leanDir);
                     return Promise.resolve().then(function () {
                         startedAt = new Date();

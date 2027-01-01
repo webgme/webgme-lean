@@ -20,6 +20,20 @@ const LIBRARY = ['WebGMELean.Coverage', 'WebGMELean.Argument', 'WebGMELean.Alway
 const TIMEOUT_MS = 120000;
 const building = new Map();
 let drafts = 0;
+// The server's limits for Lean (leanRun.settings): memory and threads per command, and commands at a time. Drafts are
+// not run in the sandbox: they are compiled in .lake/build/drafts, outside the folders of CheckWithLean's runs.
+let limits = leanRun.settings(null);
+
+/** Takes the limits of the server: leanRun.settings(gmeConfig). */
+function configure(given) {
+    limits = given || leanRun.settings(null);
+}
+
+// `lake env lean` with the limits, in one of the server's places for Lean.
+function lean(args, leanDir, timeoutMs, env) {
+    return leanRun.withSlot(leanDir, limits.maxParallel, () =>
+        leanRun.runCommand(['lake', 'env', 'lean'].concat(leanRun.limitArgs(limits), args), leanDir, timeoutMs, env));
+}
 
 /** Reads a draft into Lean text without running Lean. Returns leanCheck.buildProgram's result. */
 function leanReader(types, scope) {
@@ -62,7 +76,7 @@ function compiledDomain(program, leanDir) {
             const source = path.join(dir, 'DraftDomain.lean');
             const partial = path.join(dir, process.pid + '.olean');
             fs.writeFileSync(source, program.domainModule);
-            const run = await leanRun.runCommand(['lake', 'env', 'lean', '-o', partial, source], leanDir, TIMEOUT_MS);
+            const run = await lean(['-o', partial, source], leanDir, TIMEOUT_MS);
             if (run.code !== 0) {
                 return {failed: run};
             }
@@ -120,8 +134,7 @@ async function compileDraft(read, constraint, options) {
         .filter(line => !/^import /.test(line)).join('\n');
     fs.writeFileSync(file, LIBRARY.map(name => 'import ' + name + '\n').join('') + 'import DraftDomain\n' + body);
     try {
-        const run = await leanRun.runCommand(['lake', 'env', 'lean', file], leanDir,
-            options && options.timeoutMs || TIMEOUT_MS, {LEAN_PATH: domain.dir});
+        const run = await lean([file], leanDir, options && options.timeoutMs || TIMEOUT_MS, {LEAN_PATH: domain.dir});
         if (run.code === null) {
             return noVerdict('Lean did not finish compiling the rule in time.');
         }
@@ -146,4 +159,4 @@ async function compileDraft(read, constraint, options) {
     }
 }
 
-module.exports = {leanReader: leanReader, compileDraft: compileDraft};
+module.exports = {leanReader: leanReader, compileDraft: compileDraft, configure: configure};
