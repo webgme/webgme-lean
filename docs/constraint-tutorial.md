@@ -2,7 +2,7 @@
 
 Every rule here is about **SignalFlowSystem**, a sample that comes with WebGME, so you can try it: create a project from that seed, open
 **FM Receiver**, choose the *ConstraintManager* tab and the scope **Compound**, paste a rule, and press the play button
-([the steps in detail](../README.md#try-it)). The comment `// Result:` says what the check finds on FM Receiver. A test runs all of them.
+([the steps in detail](https://github.com/webgme/webgme-lean#try-it)). The comment `// Result:` says what the check finds on FM Receiver. A test runs all of them.
 
 1. [The sample](#the-sample)
 2. [A first rule](#a-first-rule)

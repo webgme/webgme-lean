@@ -5,6 +5,11 @@ What changed for users of webgme-lean, newest first. How to write entries and ch
 
 ## [Unreleased]
 
+### Added
+
+- A documentation site built from `docs/` (MkDocs, for Read the Docs), with a tutorial: add webgme-lean to a studio
+  made with webgme-cli, and check rules over the runs of a mission chart.
+
 ## [0.1.0] - 2027-01-01
 
 First release.

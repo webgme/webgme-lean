@@ -37,6 +37,20 @@ jobs:
           MONGO_URL: mongodb://127.0.0.1:27017
       - run: npm run test:unit
 
+  # The documentation site, as Read the Docs builds it (.readthedocs.yaml): strict, so a broken link or anchor fails.
+  docs:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+      - run: pip install -r docs/requirements.txt
+      - run: mkdocs build --strict
+        env:
+          NO_MKDOCS_2_WARNING: 1
+
   # Installs the package as a user would. A release publishes the very file that passed here.
   install:
     runs-on: ubuntu-24.04
