@@ -1,10 +1,11 @@
 #!/bin/bash
-# assemble.sh <Seed> <model path> [eval]: one Lean file = Decoder + the seed's objects + the generated _rawTree + the check.
+# assemble.sh <file.webgmex> <model path> [eval]: one Lean file = Decoder + the seed's objects + the generated _rawTree +
+# the check. Run getRaw.js on the same seed and model first.
 set -e
-D=$(cd "$(dirname "$0")" && pwd); SEED=$1; MP=$2; M=$(echo "$MP" | tr / _)
+D=$(cd "$(dirname "$0")" && pwd); FILE=$1; SEED=$(basename "$FILE" .webgmex); MP=$2; M=$(echo "$MP" | tr / _)
 mkdir -p $D/gen
 . ~/.nvm/nvm.sh >/dev/null
-[ -f $D/gen/Objects_$SEED.lean ] || node $D/emitObjects.js /home/tamas/_PROJECTS_/_NFM2027_/nfm2027-bluerov/src/seeds/$SEED/$SEED.webgmex $D/gen/Objects_$SEED.lean Obj >&2
+[ -f $D/gen/Objects_$SEED.lean ] || node $D/emitObjects.js "$FILE" $D/gen/Objects_$SEED.lean Obj >&2
 F=$D/gen/Check_${SEED}${M}.lean
 {
   cat $D/Decoder.lean

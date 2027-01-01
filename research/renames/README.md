@@ -19,7 +19,7 @@ concepts get the same name (`c_inj`); the empty name stays empty; `src` and `dst
 and runs read the standard connection pointers by name. Attribute, pointer and set names need no condition at this level.
 Text in quotes in a rule is data and is not renamed.
 
-**Tried** (nfm2027-bluerov `experiments/renames/`). StateChart missions, with three rule mistakes planted first:
+**Tried** on two StateChart mission charts, with three rule mistakes planted first:
 `State` → `Mode`, `InitState` → `StartMode` (concepts), `event` → `trigger` (attribute), `dst` → `target` (pointer),
 renamed with WebGME's own `metaConceptRename`. Concepts kept their GUIDs; each model's data equals the old data renamed;
 10 rules rewritten by the same map give the same verdicts and the same broken elements on both models, all proved, all

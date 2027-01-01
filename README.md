@@ -172,6 +172,8 @@ The rules are stored in the project, as the registry item `constraints` of its r
 | Understanding the proofs | [Lean encoding](docs/lean-encoding.md), [rechecking a result](docs/rechecking.md), [checking the examples](docs/checking-examples.md), [incremental checking](docs/incremental-checking.md) |
 | Working on webgme-lean | [Releasing](docs/releasing.md), [an idea for checking model changes faster](docs/datalog-incrementality.md) |
 
+Examples and rule templates: [webgme-lean-scriptorium](https://github.com/webgme/webgme-lean-scriptorium).
+
 ## Development
 
 ```bash

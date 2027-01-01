@@ -8,7 +8,7 @@
  */
 const fs = require('fs');
 const path = require('path');
-const AdmZip = require('/home/tamas/_PROJECTS_/_NFM2027_/nfm2027-bluerov/node_modules/adm-zip');
+const AdmZip = require('adm-zip');
 
 const [file, out, ns] = process.argv.slice(2);
 const json = JSON.parse(new AdmZip(file).readAsText('project.json'));

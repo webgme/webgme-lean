@@ -266,7 +266,7 @@ adds theories.
 - **`Behavior`**: that the equations are those of the parts. Lean cannot know this; read it beside the library that defines the parts.
 - **The conditions are complete**: a feature of the language that the equations leave out must be excluded by a condition.
 - That a behavior **exists**. A model whose equations contradict each other has none, and then every `always` rule holds for it.
-- **Smoothness**, where a theory asks for it: the mechanics theory of nfm2027-bluerov assumes that every connector has a speed.
+- **Smoothness**, where a theory asks for it: a theory of mechanics may assume, for instance, that every connector has a speed.
 - The equations are about exact numbers. A simulator takes steps and rounds, so its plot can pass a limit by its own error.
 
 Numbers in the model and in a rule are both read as the computer stores them, then treated as exact fractions.

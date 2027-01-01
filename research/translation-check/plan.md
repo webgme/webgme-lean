@@ -87,7 +87,7 @@ scrutiny, so a target outside it is known to exist (it is in `_pointers`) but is
 
 This pins down the encoding that `Holds` (Task 1) must follow.
 
-**Measured (2026-12-23, `scripts/results.js` in the paper repo):** every verdict unchanged. Car (9,497
+**Measured (2026-12-23, on the case studies):** every verdict unchanged. Car (9,497
 elements): check 47.2 → 48.8 s, proof 82.0 → 87.5 s (+7 %), within the 2 and 5 minute limits.
 
 ## Task 1. Define the rule language in Lean
@@ -158,7 +158,7 @@ A failure then names the construct that failed, and adding a form means adding o
 
 **Exit test before Task 3:** the generated proof succeeds for every covered rule in
 `docs/constraint-tutorial.md`, `examples/statechart/constraints.wgl` and both case studies (BlueROV2
-and the car), plus the Modelica rules of the paper. If many fail, change the design instead of adding
+and the car), plus the Modelica circuit rules. If many fail, change the design instead of adding
 special cases.
 
 **Done, first wave (2026-12-23).** As planned, with these choices:
@@ -206,12 +206,12 @@ with reasons; a GSN-like fixture with `supported` with and without a reference, 
 `null`, `where`; two planted mistakes, a comparison turned round and links followed backwards, are
 refused), and the tutorial rules through the plugin (`docs.spec.js`: none fails).
 
-**Exit test (2026-12-23), `node scripts/results.js` in the paper repo:** no rule failed. Proved: 20
+**Exit test (2026-12-23), on the case studies:** no rule failed. Proved: 20
 rule-file entries, among them `GoalsSupported` (BlueROV2 and the car), all `gsn-ids` and requirement
 rules, all signal-flow rules, all four circuit rules, and three of five rules on the standard library.
 Not covered: the three coverage rules (`one`, `in` on sets), the `always` rules, and `OneDriver` and
 `InputsDriven` on the standard library, whose `dst` may point to several concepts. Verdicts and times
-unchanged. Next forms, by need in the paper: pointers to several concepts, then `one` and sets.
+unchanged. Next forms, by need in the case studies: pointers to several concepts, then `one` and sets.
 
 ## Task 3. Prove each generated model (with Task 4)
 
@@ -222,7 +222,7 @@ from the generated Lean, so one naming bug cannot affect both sides unnoticed. P
 this, derive `X_holds_by_meaning` or `X_broken_by_meaning` and report these as the verdict.
 
 **Now.** Budget: the car (9,497 elements) took 47 s to check and 82 s to prove as last measured
-(`notes/Results.md` in the paper repo), against limits of 2 and 5 minutes. `Faithful` is work of the
+against limits of 2 and 5 minutes. `Faithful` is work of the
 same kind as `_kids_faithful`; measure on the car before committing to it for every run.
 
 **Done, first wave (2026-12-23).** As planned, with these choices:
@@ -257,11 +257,11 @@ list without repetitions, a `nodupCheck` fact), `ag_mem` (`x._id ∈ ids`) and `
 several concepts reads as the generated `_A_B_Ref` sum, which compares by id, so the existing lemmas apply. Worked
 examples in `test/common/lean/RulesExamples.lean`; a fixture in `agree.spec.js` with `one` (with and without
 `where`), the three generated forms of `in`, and a pointer to two concepts, holding and broken, and a planted extra set
-member, refused. The examples test now also joins wrapped axiom lines. On the paper's case studies: the three
+member, refused. The examples test now also joins wrapped axiom lines. On the case studies: the three
 coverage rules (BlueROV2 and the car) and `OneDriver`/`InputsDriven` on all 21 standard models are proved, translation
 and meaning, about 1 s each. Not covered now: only the `always` rules.
 
-**Measured (2026-12-23), `node scripts/results.js` in the paper repo:** 89 verdicts derived from the meaning, none
+**Measured (2026-12-23), on the case studies:** 89 verdicts derived from the meaning, none
 failed, the other 50 not covered. Verdicts and check times unchanged. Extra time: under 7 s on BlueROV2 and the
 standard library, 121 s on the car (check 49 s, proof of broken 96 s); the whole script 13:24 instead of 8:35, peak
 12.4 GB as before. Next for the car: the time goes to importing and elaborating the model and the raw table; measure
@@ -288,14 +288,14 @@ relations inside an instance translated to the instance, as `coretype` does), se
 `member`; `_mixins` is not a set), `_nullptr` as null, META nodes from the root's `MetaAspectSet`. It
 describes nodes as `model.json` does; `compare` lists differences (children and members as sets).
 Plugin option `compareReading` (off by default): no verdict when the readings differ; evidence
-`reading`. Checked against WebGME's core on every seed of the paper (StateChart, SignalFlow,
+`reading`. Checked against WebGME's core on every example seed (StateChart, SignalFlow,
 ActivePanels, BlueROV2, the Modelica library, the standard examples, the car, pipeline, keras,
 DeepForge, ROSMOD, SEAM): the same everywhere, after leaving out `_mixins`. Tests
 (`test/plugins/rawProject.spec.js`): a project with an instance whose inner pointer must lead inside
 it, null pointers, sets and an instance of an instance reads the same; a changed attribute, a
 redirected pointer and a dropped node in the export are each found. Constraints only: the tutorial
-rules it accepts give the same verdicts with and without it (`docs.spec.js`); `results.js` in the
-paper repo runs the second reading on every model and checks whole the models of up to 5,000
+rules it accepts give the same verdicts with and without it (`docs.spec.js`); the case-study run
+uses the second reading on every model and checks whole the models of up to 5,000
 elements that it checks with Constraints only. Cost: export 10 s on BlueROV2, 28 s on the car
 project (all of it is exported, though 218 nodes are compared); the second reading itself is under
 0.2 s.
@@ -367,13 +367,13 @@ runs with networking stubbed to fail. Rules drafted through `src/common/leanDraf
 
 **Done when** all tests pass and the run record lists, per rule, whether its translation was proved.
 
-## Order and the paper (abstract Jan 4, paper Jan 11)
+## Order
 
-| When | Work | What the paper can say |
+| Order | Work | What a check can then say |
 |---|---|---|
-| now | Task 0, timing on the car | the pointer encoding is proved per run |
-| by ~Jan 8 | Task 1 wave 1, Task 2 with its exit test on the case studies | per rule, whether its translation was proved |
+| first | Task 0, timing on the car | the pointer encoding is proved per run |
+| next | Task 1 wave 1, Task 2 with its exit test on the case studies | per rule, whether its translation was proved |
 | done 2026-12-23 | Task 3 on BlueROV2 and the car | verdicts derived from the rule's meaning |
-| after | waves 2–3, Task 4, Task 5, LLM test | future work |
+| later | waves 2–3, Task 4, Task 5, LLM test | open |
 
-The paper claims only what has run on the case studies by the deadline, worded per rule as above.
+Only what has run on the case studies is claimed, worded per rule as above.
