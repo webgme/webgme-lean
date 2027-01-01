@@ -5,7 +5,9 @@ What changed for users of webgme-lean, newest first. How to write entries and ch
 
 ## [Unreleased]
 
-First release, to become 0.1.0.
+## [0.1.0] - 2027-01-01
+
+First release.
 
 ### Requirements
 

@@ -3,8 +3,6 @@
 webgme-lean is one npm package that is added to an existing WebGME server. Nothing is written per modeling language: the
 Lean side is generated from the metamodel of whatever project is open.
 
-**Not on npm yet.** Until then, run `npm pack` here and install the `webgme-lean-0.1.0.tgz` it makes.
-
 ## What is in the package
 
 | Part | What it does | Needed? |
