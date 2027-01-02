@@ -5,6 +5,8 @@ What changed for users of webgme-lean, newest first. How to write entries and ch
 
 ## [Unreleased]
 
+## [0.2.0] - 2027-01-01
+
 ### Changed
 
 - The tab for writing and checking rules is called *RuleManager*; it was *ConstraintManager*. Its id, `LeanEditor`, is
