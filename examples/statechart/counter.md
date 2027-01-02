@@ -4,7 +4,7 @@ A statechart with an explicit `InitState` and an explicit `EndState`. `EndState`
 
 `StateChart` does not list `EndState` as a child, so `done` is placed in the containment list as `.cState (done : State)`. The `State` lookup therefore returns it, and its `_type` is still `.cEndState`.
 
-The constraints for this example are [`counter.wgl`](counter.wgl). That is the text the Constraint Manager stores. `ExactlyOneInit` is `count(InitState) == 1`. `ExactlyOneEnd` is `count(EndState) == 1`.
+The constraints for this example are [`counter.wgl`](counter.wgl). That is the text the RuleManager stores. `ExactlyOneInit` is `count(InitState) == 1`. `ExactlyOneEnd` is `count(EndState) == 1`.
 
 [`Counter.lean`](Counter.lean) is the same example encoded for Lean. Checking it is described in [Checking examples](../../docs/checking-examples.md). The init count reads the `InitState` children. The end count reads the `State` children and keeps the one whose `_type` is `.cEndState`, because `done` is stored as a `State`.
 

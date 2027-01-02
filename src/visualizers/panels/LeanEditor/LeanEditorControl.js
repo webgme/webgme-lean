@@ -1,6 +1,6 @@
 /*globals define, WebGMEGlobal*/
 /**
- * Constraint manager control.
+ * RuleManager control.
  *
  * Reads and writes the constraint dialect on the project root.
  * The generated Lean program is not loaded into the editor.

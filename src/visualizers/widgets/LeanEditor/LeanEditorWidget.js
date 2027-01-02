@@ -1,6 +1,6 @@
 /*globals define, require, $*/
 /**
- * Constraint manager editor.
+ * RuleManager editor.
  *
  * The text in the panel is the constraint dialect stored on the project root.
  * Lean is produced later, from this text and the metamodel, and is not shown here.
@@ -238,7 +238,7 @@ define([
             this._monaco.editor.setTheme(this._theme);
         }
         this._el.css('background-color', background);
-        this._el.closest('.constraint-manager-panel').css('background-color', background);
+        this._el.closest('.rule-manager-panel').css('background-color', background);
         return this._theme;
     };
 

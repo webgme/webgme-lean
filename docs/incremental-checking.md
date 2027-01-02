@@ -7,7 +7,7 @@ There are two different incrementality problems:
 2. **Model deltas** — the instance changes by a few nodes; do not re-evaluate every
    constraint from scratch. That needs a general incremental engine (Differential
    Datalog), not Lean elaborator tricks or per-pattern JS caches. See
-   [datalog-incrementality.md](./datalog-incrementality.md).
+   [datalog-incrementality.md](https://github.com/webgme/webgme-lean/blob/main/docs/datalog-incrementality.md).
 
 ## Domain compilation reuse
 
@@ -63,7 +63,7 @@ Those steps grow with the instance. Domain reuse mainly helps when the META/cons
 ## Practical expectations
 
 - Small models (examples, hundreds of nodes): domain reuse is a modest win; total time is dominated by Lean startup and instance elaboration.
-- Large models (tens of thousands of objects): instance elaboration and `decide` dominate on the Lean path. For edit-time incrementality on large instances, use the Datalog architecture in [datalog-incrementality.md](./datalog-incrementality.md); keep Lean for audits and certificates.
+- Large models (tens of thousands of objects): instance elaboration and `decide` dominate on the Lean path. For edit-time incrementality on large instances, use the Datalog architecture in [datalog-incrementality.md](https://github.com/webgme/webgme-lean/blob/main/docs/datalog-incrementality.md); keep Lean for audits and certificates.
 - Unchanged model, META and constraints: the plugin still rechecks `Check.lean`.
 
 ## The folder of a run

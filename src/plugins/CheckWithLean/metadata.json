@@ -79,7 +79,7 @@
     {
       "name": "resultsMessage",
       "displayName": "Results as a message",
-      "description": "Send what the ConstraintManager shows for each rule as one message of the result. The ConstraintManager uses it; in this dialog it is a line of data.",
+      "description": "Send what the RuleManager shows for each rule as one message of the result. The RuleManager uses it; in this dialog it is a line of data.",
       "value": false,
       "valueType": "boolean",
       "readOnly": false

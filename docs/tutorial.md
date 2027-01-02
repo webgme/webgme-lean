@@ -42,7 +42,7 @@ webgme import plugin CheckWithLean webgme-lean --skip-install
 webgme import viz LeanEditor webgme-lean --skip-install
 ```
 
-This adds the *CheckWithLean* plugin and the *ConstraintManager* tab to `config/config.webgme.js`. Three lines go into
+This adds the *CheckWithLean* plugin and the *RuleManager* tab to `config/config.webgme.js`. Three lines go into
 `config/config.default.js` by hand, above `validateConfig(config);`:
 
 ```js
@@ -101,7 +101,7 @@ eventually active.name == "Recovered"
 
 ## 6. Check the mission
 
-Open **Mission** and choose **ConstraintManager** on the left. The rules above are there, with the scope
+Open **Mission** and choose **RuleManager** on the left. The rules above are there, with the scope
 **StateChart**. Press the play button at the right end of the toolbar, choose **Mission**, and press **Run Lean**. The
 first check downloads Lean, which takes a few minutes.
 

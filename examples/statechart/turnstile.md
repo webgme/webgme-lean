@@ -8,7 +8,7 @@ Generated Lean for the statechart metamodel, with a turnstile filled in. The enc
 
 A pointer from a concept back to itself cannot be a structure field. That one stays an `_NodeId`. The turnstile has no such pointer.
 
-The constraints for this example are [`turnstile.wgl`](turnstile.wgl). That is the text the Constraint Manager stores. `EveryTransitionHasEvent` requires a non-empty `event` on every `Transition`. `ExactlyOneInit` is `count(InitState) == 1`.
+The constraints for this example are [`turnstile.wgl`](turnstile.wgl). That is the text the RuleManager stores. `EveryTransitionHasEvent` requires a non-empty `event` on every `Transition`. `ExactlyOneInit` is `count(InitState) == 1`.
 
 [`Turnstile.lean`](Turnstile.lean) is the same example encoded for Lean. Checking it is described in [Checking examples](../../docs/checking-examples.md). The event constraint becomes `_Contained` over `Transition`. The init count is written three ways: `countP` on `_containment`, `_Contained` for `InitState`, and a filter that keeps children whose `_type` is `.cInitState`.
 

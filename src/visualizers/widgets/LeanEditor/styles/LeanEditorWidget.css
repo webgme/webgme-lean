@@ -1,4 +1,4 @@
-.panel-base-wh.constraint-manager-panel {
+.panel-base-wh.rule-manager-panel {
     padding: 0;
     margin: 0;
     border: 0;
@@ -6,7 +6,7 @@
     background: #1e1e1e;
 }
 
-.panel-base-wh.constraint-manager-panel .panel-body {
+.panel-base-wh.rule-manager-panel .panel-body {
     padding: 0;
     margin: 0;
     border: 0;

@@ -3,7 +3,7 @@
     "visualizers": {
       "LeanEditor": {
         "src": "panels/LeanEditor/LeanEditorPanel",
-        "title": "ConstraintManager",
+        "title": "RuleManager",
         "panel": "src/visualizers/panels/LeanEditor",
         "secondary": false,
         "widget": "src/visualizers/widgets/LeanEditor"
