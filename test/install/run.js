@@ -8,7 +8,7 @@
  * `package` is what `npm install` gets: a .tgz file or webgme-lean@<version>. Without it, this folder is packed.
  * The package is installed into new folders, as a plain WebGME server and as a webgme-cli studio, set up with the text of
  * docs/packaging.md. In each, rules are checked through the server's API, two checks at a time, and compared with
- * expected.json, and the ConstraintManager tab is opened in a browser.
+ * expected.json, and the RuleManager tab is opened in a browser.
  *
  *   MONGO_URL=mongodb://127.0.0.1:27017   also try the plain server with login turned on
  *   TEST_WEBGME_VERSION=latest            WebGME of the plain server (default: the oldest we support). Not WEBGME_...:
@@ -146,7 +146,7 @@ async function checkRules(base, headers, owner, project, name, item) {
         answer = await (await fetch(base + '/api/plugins/CheckWithLean/results/' + resultId, {headers})).json();
     } while (answer.status === 'RUNNING');
     const result = answer.result || {};
-    // The results per rule come as one message, as the ConstraintManager gets them; nothing goes to the blob storage.
+    // The results per rule come as one message, as the RuleManager gets them; nothing goes to the blob storage.
     const results = verdicts.readResultsMessage(result.messages).results;
     assert(results, name + ': no result: ' + JSON.stringify(result.error || result.messages || answer));
     assert.deepEqual(result.artifacts || [], [], name + ': the check wrote to the blob storage');
@@ -172,7 +172,7 @@ async function openTab(base, token, owner, project, node, scope) {
             encodeURIComponent(node) + '&visualizer=LeanEditor');
         await page.waitForSelector('.lean-editor-monaco .monaco-editor .view-line', {timeout: 60000});
         assert.match(await page.textContent('.lean-editor-monaco .view-lines'), /constraintset/);
-        // Check a model from the ConstraintManager: the verdicts per rule come in the plugin's answer, and there is no
+        // Check a model from the RuleManager: the verdicts per rule come in the plugin's answer, and there is no
         // run record to download, since the server keeps none in its blob storage.
         // The concept the rules are about, in place of ROOT.
         await page.click('a.lean-quiet-btn.dropdown-toggle');
@@ -185,7 +185,7 @@ async function openTab(base, token, owner, project, node, scope) {
         }
         await page.waitForSelector('.lean-nl-result .lean-result', {timeout: 300000}).catch(async err => {
             const shown = await page.$$eval('.modal', modals => modals.map(modal => modal.innerText).join('\n---\n'));
-            throw new Error('No verdicts in the ConstraintManager. It shows:\n' + shown + '\n' + err.message);
+            throw new Error('No verdicts in the RuleManager. It shows:\n' + shown + '\n' + err.message);
         });
         assert.equal(await page.$('.lean-nl-result .lean-run-record'), null, 'a run record was offered');
         assert.deepEqual(failed, [], 'The page could not load everything');

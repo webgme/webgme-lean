@@ -7,7 +7,7 @@
  *   invalid     the rule cannot be put into Lean, or Lean refuses it; nothing is said about the model
  *   no-verdict  Lean did not settle it; the model may be right or wrong
  *
- * Used by the CheckWithLean plugin, the Constraint Manager and the evidence page, so that all three say
+ * Used by the CheckWithLean plugin, the RuleManager and the evidence page, so that all three say
  * the same. Works under Node, RequireJS, and as a plain script (window.leanVerdicts).
  */
 (function (root, factory) {
@@ -88,7 +88,7 @@
         }), []);
     }
 
-    // What the ConstraintManager shows for each rule travels as one message of the plugin's result (the plugin's
+    // What the RuleManager shows for each rule travels as one message of the plugin's result (the plugin's
     // option resultsMessage), so that it needs no file in WebGME's blob storage.
     var RESULTS_PREFIX = 'webgme-lean results: ';
 

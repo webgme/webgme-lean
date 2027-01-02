@@ -8,7 +8,7 @@ Lean side is generated from the metamodel of whatever project is open.
 | Part | What it does | Needed? |
 | --- | --- | --- |
 | `src/plugins/CheckWithLean` | Generates Lean from the metamodel, model and rules, runs Lean, reports the result | Yes |
-| `src/visualizers` (`LeanEditor`) | The *ConstraintManager* tab, where rules are written and checked | For users in the browser |
+| `src/visualizers` (`LeanEditor`) | The *RuleManager* tab, where rules are written and checked | For users in the browser |
 | `src/routers/leanllm` | Drafts rules from plain English with a language model, and the bot's endpoint | Optional, off until configured |
 | `src/routers/evidence`, `src/evidence` | Checks every commit and stores the results | Optional, off until configured |
 | `lean/` | The Lean library that generated files build on | Yes |
@@ -63,11 +63,11 @@ These are the defaults. A server without the block gets them.
 
   A check whose sandbox cannot start reports an error and no verdict. Drafting rules from English is not sandboxed; it
   uses the same memory, thread and place limits.
-- **`keepRunRecords`.** Off, a check writes nothing to WebGME's blob storage: the ConstraintManager gets its results in
+- **`keepRunRecords`.** Off, a check writes nothing to WebGME's blob storage: the RuleManager gets its results in
   the plugin's answer, and the evidence store keeps each run record in its own database
   ([evidence-store.md](evidence-store.md#what-is-stored)). On, each check also saves its run record (`lean-check.zip`),
   and the error log of a failed one (`lean-error-log.zip`), as artifacts of the plugin run, to download from the
-  ConstraintManager or the results dialog. WebGME never removes blobs, so these stay until someone clears its blob
+  RuleManager or the results dialog. WebGME never removes blobs, so these stay until someone clears its blob
   storage.
 
 What webgme-lean leaves to the operating system: a hard cap on memory, and on the number of processes. Lean's own limit
@@ -131,7 +131,7 @@ config.requirejsPaths.vs = './node_modules/monaco-editor/min/vs';
 config.rest.components.leanllm = {src: path.join(lean, 'src/routers/leanllm/leanllm.js'), mount: 'leanllm', options: {}};
 ```
 
-Restart the server. In a project, choose a model and the *ConstraintManager* tab, write a rule, and check it. If a node has a
+Restart the server. In a project, choose a model and the *RuleManager* tab, write a rule, and check it. If a node has a
 `validVisualizers` list, the tab shows only if `LeanEditor` is on it.
 
 ## Optional parts
@@ -146,6 +146,6 @@ Restart the server. In a project, choose a model and the *ConstraintManager* tab
 
 `npm run test:install` installs the package into new folders, sets it up with the code on this page and checks the SignalFlow
 sample: a plain server with the oldest supported WebGME, the same with login turned on, and a webgme-cli 2.8.5 studio with the newest.
-It runs on every push, see [releasing.md](releasing.md). Checks started together run side by side and all come out right.
+It runs on every push, see [releasing.md](https://github.com/webgme/webgme-lean/blob/main/docs/releasing.md). Checks started together run side by side and all come out right.
 
 Not tried: the evidence store from an installed package, Docker, Windows.

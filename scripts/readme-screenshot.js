@@ -4,7 +4,7 @@
  *   node scripts/readme-screenshot.js
  *
  * It does what "Try it" in README.md says, with the rules of that section: it starts this folder's server, makes a project
- * from the seed SignalFlowSystem, opens FM Receiver in the ConstraintManager, adds the rules, checks them with Lean and
+ * from the seed SignalFlowSystem, opens FM Receiver in the RuleManager, adds the rules, checks them with Lean and
  * takes the picture of the result. Run it before a release whenever the dialog or its words changed (docs/releasing.md).
  *
  *   BROWSER_CHANNEL=chrome   use the installed Chrome instead of Playwright's own browser
@@ -92,7 +92,7 @@ async function main() {
 
         // Step 2 of "Try it": open the model, choose the tab.
         await page.locator('.tree-browser, .fancytree-container').getByText(MODEL, {exact: true}).first().dblclick();
-        await page.getByText('ConstraintManager', {exact: true}).click();
+        await page.getByText('RuleManager', {exact: true}).click();
         await page.waitForSelector('.lean-editor-monaco .monaco-editor .view-line', {timeout: 60000});
 
         // Step 3: the scope, and the rules below the first line.

@@ -33,7 +33,7 @@ flowchart TB
   record -.-> evidence
 ```
 
-1. **You write rules** in the *ConstraintManager* tab. It knows the names in your metamodel and completes them.
+1. **You write rules** in the *RuleManager* tab. It knows the names in your metamodel and completes them.
 2. **The CheckWithLean plugin generates Lean code** from the metamodel, the rules and the model. Only what changed is compiled again
    ([incremental checking](docs/incremental-checking.md)).
 3. **Lean checks the project, then the rules.** First it proves that the project is in shape: no two elements share a
@@ -90,7 +90,7 @@ npm start
 ```
 
 1. Open http://localhost:8888 and create a project from the seed **SignalFlowSystem**, a radio receiver that comes with WebGME.
-2. Open **FM Receiver** and choose **ConstraintManager** on the left.
+2. Open **FM Receiver** and choose **RuleManager** on the left.
 3. Choose the scope **Compound** in the toolbar, and add these rules below the first line:
 
    ```
@@ -156,7 +156,7 @@ The rules are stored in the project, as the registry item `constraints` of its r
 | `src/plugins/CheckWithLean` | The check, from model to result |
 | `src/plugins/ValidateConstraints` | Checks only that the rules are well formed |
 | `src/plugins/GenerateConstraintLanguage` | Writes the concepts of a metamodel to a JSON file |
-| `src/visualizers/panels`, `src/visualizers/widgets` | The ConstraintManager tab |
+| `src/visualizers/panels`, `src/visualizers/widgets` | The RuleManager tab |
 | `src/common` | Reading the metamodel and the model, parsing rules, generating Lean, running Lean, the words for results |
 | `src/routers/leanllm`, `src/nl`, `src/mcp` | Drafting rules with a language model |
 | `src/evidence`, `src/routers/evidence` | Evidence for each commit |

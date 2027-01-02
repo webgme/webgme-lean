@@ -5,6 +5,13 @@ What changed for users of webgme-lean, newest first. How to write entries and ch
 
 ## [Unreleased]
 
+### Changed
+
+- The tab for writing and checking rules is called *RuleManager*; it was *ConstraintManager*. Its id, `LeanEditor`, is
+  the same, so configurations and `validVisualizers` lists need no change. A plain server shows the new name at once; a
+  webgme-cli studio copied the name when it imported the tab, and shows the new one after
+  `webgme import viz LeanEditor webgme-lean` again.
+
 ### Added
 
 - A documentation site built from `docs/` (MkDocs, for Read the Docs), with a tutorial: add webgme-lean to a studio

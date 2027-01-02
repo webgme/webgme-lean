@@ -37,7 +37,7 @@ define([
     _.extend(LeanEditorPanel.prototype, IActivePanel.prototype);
 
     LeanEditorPanel.prototype._initialize = function () {
-        this.$_el.addClass('constraint-manager-panel');
+        this.$_el.addClass('rule-manager-panel');
 
         this.widget = new LeanEditorWidget(this.logger, this.$el, this._client);
 

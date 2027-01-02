@@ -1,7 +1,7 @@
 [
   {
     "id": "LeanEditor",
-    "title": "ConstraintManager",
+    "title": "RuleManager",
     "panel": "panels/LeanEditor/LeanEditorPanel",
     "DEBUG_ONLY": false
   }

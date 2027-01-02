@@ -431,7 +431,7 @@ case studies, the models small enough to check whole, give the same verdicts wit
 ## What a result says
 
 "Failed" alone does not say what is at fault, so each rule gets one of these labels (`src/common/verdicts.js`),
-the same in the Constraint Manager and on the evidence page:
+the same in the RuleManager and on the evidence page:
 
 | Label | What happened | What to look at |
 | --- | --- | --- |
