@@ -168,6 +168,8 @@ The rules are stored in the project, as the registry item `constraints` of its r
 
 ## Documentation
 
+Also as a site: [webgme-lean.readthedocs.io](https://webgme-lean.readthedocs.io).
+
 | For | Read |
 | --- | --- |
 | Writing rules | [Tutorial](docs/constraint-tutorial.md), [naming](docs/naming.md), [rules about behavior](docs/always.md), [drafting](docs/drafting.md) |
